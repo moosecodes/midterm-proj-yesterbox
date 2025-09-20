@@ -1,0 +1,3 @@
+- Mambaforge was used to manage packages, but the packages can be installed using pip, as well.
+- Run `mamba env create -f environment.yml`
+- `direnv allow` to autoactivate conda environment (AI-ML)
