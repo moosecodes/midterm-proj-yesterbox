@@ -2,3 +2,8 @@
 .vscode/
 .env
 config.json
+credentials.json
+token.json
+__pycache__
+.mypy_cache
+.yesterbox_cache
