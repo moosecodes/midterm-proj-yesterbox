@@ -1,17 +1,25 @@
-"""Durable, local-only metadata queue for read-only AI assessment jobs.
+"""Local-only SQLite job queue. No Gmail tokens or raw email bodies are stored.
 
-No email bodies, Gmail tokens, or credentials are persisted. A worker must be
-run separately; HTTP requests never execute LLM work.
+This is a single-account development queue, not a multi-tenant authorization model.
 """
 import json
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
-
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / '.yesterbox_cache' / 'api_jobs.sqlite3'
+MAX_ATTEMPTS = 3
+LEASE_SECONDS = 300
+
+
+def _now_dt():
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt):
+    return dt.isoformat()
 
 
 def _db():
@@ -24,27 +32,36 @@ def _db():
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         result_json TEXT, error_code TEXT)''')
+    # Non-destructive migration for existing local SQLite databases.
+    columns = {row['name'] for row in con.execute('PRAGMA table_info(jobs)')}
+    additions = {
+        'attempts': 'INTEGER NOT NULL DEFAULT 0',
+        'next_run_at': 'TEXT',
+        'lease_until': 'TEXT',
+        'claim_token': 'TEXT',
+    }
+    for name, definition in additions.items():
+        if name not in columns:
+            con.execute(f'ALTER TABLE jobs ADD COLUMN {name} {definition}')
     con.commit()
     return con
 
 
-def _now():
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _public(row):
-    result = dict(row)
-    raw = result.pop('result_json')
-    result['result'] = json.loads(raw) if raw is not None else None
-    return result
+def _public(row, *, include_result=True):
+    item = dict(row)
+    raw = item.pop('result_json')
+    item.pop('claim_token', None)
+    if include_result:
+        item['result'] = json.loads(raw) if raw is not None else None
+    return item
 
 
 def create_job():
-    now = _now()
+    now = _iso(_now_dt())
     ident = str(uuid4())
     with _db() as con:
-        con.execute('INSERT INTO jobs (id,kind,status,created_at,updated_at) VALUES (?,?,?,?,?)',
-                    (ident, 'inbox_assessments', 'queued', now, now))
+        con.execute('INSERT INTO jobs (id,kind,status,created_at,updated_at,next_run_at) VALUES (?,?,?,?,?,?)',
+                    (ident, 'inbox_assessments', 'queued', now, now, now))
     return get_job(ident)
 
 
@@ -54,24 +71,84 @@ def get_job(ident):
     return _public(row) if row else None
 
 
-def claim_next():
-    """Atomically claim one queued job even with multiple worker processes."""
+def list_jobs(*, limit=25, offset=0):
+    if not (1 <= limit <= 100 and 0 <= offset <= 10000):
+        raise ValueError('Invalid pagination')
+    with _db() as con:
+        rows = con.execute('''SELECT * FROM jobs ORDER BY created_at DESC, id DESC
+                              LIMIT ? OFFSET ?''', (limit, offset)).fetchall()
+    return [_public(row, include_result=False) for row in rows]
+
+
+def recover_stale(*, now=None):
+    """Recover abandoned leases; fence out any late result from old worker."""
+    current = _iso(now or _now_dt())
     with _db() as con:
         con.execute('BEGIN IMMEDIATE')
-        row = con.execute("SELECT id FROM jobs WHERE status='queued' ORDER BY created_at,id LIMIT 1").fetchone()
+        stale = con.execute('''SELECT id, attempts FROM jobs
+            WHERE status='running' AND lease_until IS NOT NULL AND lease_until <= ?''', (current,)).fetchall()
+        for row in stale:
+            if row['attempts'] >= MAX_ATTEMPTS:
+                con.execute('''UPDATE jobs SET status='failed', error_code='worker_interrupted',
+                    lease_until=NULL, claim_token=NULL, updated_at=? WHERE id=?''', (current, row['id']))
+            else:
+                con.execute('''UPDATE jobs SET status='queued', error_code='worker_interrupted',
+                    next_run_at=?, lease_until=NULL, claim_token=NULL, updated_at=? WHERE id=?''',
+                    (current, current, row['id']))
+    return len(stale)
+
+
+def claim_next(*, with_token=False, now=None):
+    current_dt = now or _now_dt()
+    current = _iso(current_dt)
+    recover_stale(now=current_dt)
+    with _db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('''SELECT id FROM jobs WHERE status='queued'
+            AND (next_run_at IS NULL OR next_run_at <= ?)
+            ORDER BY created_at,id LIMIT 1''', (current,)).fetchone()
         if row is None:
             return None
         ident = row['id']
-        con.execute("UPDATE jobs SET status='running', updated_at=? WHERE id=? AND status='queued'", (_now(), ident))
-    return ident
+        token = str(uuid4())
+        con.execute('''UPDATE jobs SET status='running', attempts=attempts+1,
+            lease_until=?, claim_token=?, error_code=NULL, updated_at=? WHERE id=?''',
+            (_iso(current_dt + timedelta(seconds=LEASE_SECONDS)), token, current, ident))
+    return (ident, token) if with_token else ident
 
 
-def finish_job(ident, *, result=None, error_code=None):
+def finish_job(ident, *, result=None, error_code=None, claim_token=None):
     status = 'failed' if error_code else 'completed'
     payload = json.dumps(result) if result is not None else None
     with _db() as con:
-        cursor = con.execute('''UPDATE jobs SET status=?, result_json=?, error_code=?, updated_at=?
-            WHERE id=? AND status='running' ''', (status, payload, error_code, _now(), ident))
+        where = "id=? AND status='running'"
+        args = [ident]
+        if claim_token is not None:
+            where += ' AND claim_token=?'
+            args.append(claim_token)
+        cursor = con.execute(f'''UPDATE jobs SET status=?, result_json=?, error_code=?,
+            lease_until=NULL, claim_token=NULL, updated_at=? WHERE {where}''',
+            [status, payload, error_code, _iso(_now_dt()), *args])
         if cursor.rowcount != 1:
-            raise ValueError('Job was not running')
+            raise ValueError('Job was not running or lease was lost')
+    return get_job(ident)
+
+
+def retry_job(ident, *, claim_token, now=None):
+    """Bounded exponential retry; error text never enters the database."""
+    current_dt = now or _now_dt()
+    with _db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT attempts FROM jobs WHERE id=? AND status=\'running\' AND claim_token=?',
+                          (ident, claim_token)).fetchone()
+        if row is None:
+            raise ValueError('Job was not running or lease was lost')
+        exhausted = row['attempts'] >= MAX_ATTEMPTS
+        delay = min(60 * (2 ** (row['attempts'] - 1)), 3600)
+        con.execute('''UPDATE jobs SET status=?, error_code=?, next_run_at=?,
+            lease_until=NULL, claim_token=NULL, updated_at=? WHERE id=?''',
+            ('failed' if exhausted else 'queued',
+             'retry_exhausted' if exhausted else 'temporary_failure',
+             None if exhausted else _iso(current_dt + timedelta(seconds=delay)),
+             _iso(current_dt), ident))
     return get_job(ident)

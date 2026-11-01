@@ -1,43 +1,44 @@
-"""Explicit worker: python -m api.worker --once
-
-Processes queued jobs only when invoked; no in-process HTTP background tasks.
-"""
+"""Explicit worker: python -m api.worker --once. Never sends email."""
 import argparse
-from api.jobs import claim_next, finish_job
+from api.jobs import claim_next, finish_job, retry_job
 
 
 def execute_assessment_job():
-    # Uses the *same* validated read-only pipeline as the synchronous endpoint.
-    # Import lazily so queue-only commands do not access Google at import time.
     from api.main import gmail_client, inbox_assessments
-    from fastapi import HTTPException
+    service = gmail_client()
+    return inbox_assessments(service=service).model_dump(mode='json')
 
-    service = gmail_client()  # interactive=False in the existing implementation
+
+def _transient(exc):
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    status = getattr(getattr(exc, 'resp', None), 'status', None)
     try:
-        response = inbox_assessments(service=service)
-    except HTTPException:
-        raise
-    return response.model_dump(mode='json')
+        return int(status) in (408, 429, 500, 502, 503, 504)
+    except (ValueError, TypeError):
+        return False
 
 
 def run_once(processor=None):
-    ident = claim_next()
-    if ident is None:
+    claimed = claim_next(with_token=True)
+    if claimed is None:
         return None
+    ident, token = claimed
     try:
-        # Supplied processor supports isolated tests without Google/OpenAI.
         result = (processor or execute_assessment_job)()
-        finish_job(ident, result=result)
-    except Exception:
-        # Never store exception text: it could contain private message data.
-        finish_job(ident, error_code='assessment_failed')
+        finish_job(ident, result=result, claim_token=token)
+    except Exception as exc:
+        # No exception messages or email contents are logged or persisted.
+        if _transient(exc):
+            retry_job(ident, claim_token=token)
+        else:
+            finish_job(ident, error_code='assessment_failed', claim_token=token)
     return ident
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--once', action='store_true', required=True,
-                        help='Process one queued assessment job, then exit')
+    parser.add_argument('--once', action='store_true', required=True)
     parser.parse_args()
     ident = run_once()
-    print('No queued jobs' if ident is None else f'Processed job {ident}')
+    print('No runnable jobs' if ident is None else f'Processed job {ident}')

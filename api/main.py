@@ -154,7 +154,7 @@ def inbox_assessments(service=Depends(gmail_client)):
 
 
 # Asynchronous-by-worker workflow. Enqueue is nonblocking and never touches Gmail.
-from api.jobs import create_job, get_job
+from api.jobs import create_job, get_job, list_jobs
 
 
 @app.post("/api/v1/jobs/assessments", status_code=202, dependencies=[Depends(require_api_key)])
@@ -168,3 +168,11 @@ def job_status(job_id: str):
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+@app.get("/api/v1/jobs", dependencies=[Depends(require_api_key)])
+def job_history(limit: int = 25, offset: int = 0):
+    """Return metadata only: no assessment bodies or private result payloads."""
+    if not 1 <= limit <= 100 or not 0 <= offset <= 10000:
+        raise HTTPException(status_code=422, detail="Invalid pagination")
+    return {"jobs": list_jobs(limit=limit, offset=offset)}
