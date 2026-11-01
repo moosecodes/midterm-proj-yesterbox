@@ -126,6 +126,14 @@ def review_proposal(number, total, candidate, reply, my_email, *, evaluator=None
                 )
                 print("Review the original email and proposal manually.")
 
+            # Rule-based, advisory grounding check; never blocks or saves.
+            if original_body.strip():
+                try:
+                    from draft_grounding import report_grounding
+                    report_grounding(original_body, reply)
+                except Exception as exc:
+                    print(f"\nWARNING: grounding check unavailable ({type(exc).__name__}).")
+
     while True:
         print("\nOptions: SAVE (AI reply), EDIT (write replacement), SKIP, QUIT")
         choice = ask("Choose an action: ")

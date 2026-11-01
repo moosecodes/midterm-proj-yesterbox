@@ -26,6 +26,7 @@ ACTIVE_MODULES = (
     "email_assessment.py",
     "yesterbox_ai.py",
     "gmail_drafts.py",
+    "draft_grounding.py",
     "yesterbox_batch_review.py",
     "yesterbox_batch_preview.py",
     "yesterbox.py",

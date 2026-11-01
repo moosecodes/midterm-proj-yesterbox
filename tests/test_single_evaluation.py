@@ -63,6 +63,7 @@ def run_single(answers, *, eligible=True, reply='Received, thank you.'):
         'build_manual_candidate': Mock(return_value=c),
         'generate_reply': Mock(return_value=reply),
         'show_ai_reply_evaluation': Mock(return_value=True),
+        'show_grounding_check': Mock(return_value=[]),
         'preview_email': Mock(return_value='Please confirm receipt.'),
         'safe_to_save_now': Mock(return_value=True),
         'save_draft': Mock(return_value={'id':'test-draft'}),
@@ -79,6 +80,11 @@ def run_single(answers, *, eligible=True, reply='Received, thank you.'):
 
 
 class SingleEvaluationTests(unittest.TestCase):
+    def test_single_mode_runs_grounding_check_but_still_needs_confirmation(self):
+        mocks, _ = run_single(['1', 'CREATE', 'no'], eligible=True)
+        mocks['show_grounding_check'].assert_called_once()
+        mocks['save_draft'].assert_not_called()
+
     def test_evaluates_grounded_reply_and_prints_score(self):
         evaluator = Mock(return_value={'Factual Accuracy': {'score': 5}})
         printer = Mock()
