@@ -1,9 +1,23 @@
-.DS_Store
-.vscode/
+# Environment and credentials
 .env
-config.json
+.env.*
+!.env.example
+.envrc
 credentials.json
 token.json
-__pycache__
-.mypy_cache
-.yesterbox_cache
+token_*.json
+
+# Local application data
+.yesterbox_cache/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+
+# Editor and system
+.DS_Store
+.vscode/
