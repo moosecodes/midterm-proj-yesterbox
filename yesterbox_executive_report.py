@@ -149,7 +149,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     # Import integrations only when running the actual report, not in offline tests.
-    from gmail_fetch import fetch_emails, start, end
+    from gmail_fetch import fetch_emails, get_date_bounds
+
+    start, end = get_date_bounds()
+
     from gmail_drafts import assess_inbox
     from yesterbox_ai import CATEGORIES, ask_ai
 
