@@ -13,7 +13,7 @@ from email.utils import getaddresses, parseaddr
 
 from email_assessment import assess_email
 from assessment_cache import AssessmentCache
-from gmail_auth import profile, service
+from gmail_auth import get_gmail_service
 from gmail_fetch import fetch_emails
 from yesterbox_ai import MODEL, ask_ai, email_context
 
@@ -26,8 +26,10 @@ def get_header(message, name):
     return ""
 
 
-def get_existing_draft_threads():
+def get_existing_draft_threads(gmail_service=None):
     """Find Gmail threads that already have a draft."""
+    service = (gmail_service if gmail_service is not None
+               else globals().get("service") or get_gmail_service())
     thread_ids = set()
     page_token = None
 
@@ -46,7 +48,7 @@ def get_existing_draft_threads():
     return thread_ids
 
 
-def assess_inbox(df):
+def assess_inbox(df, mailbox_email=None):
     """Assess every email; reuse valid same-day results when available.
 
     Cache failures are nonfatal: fall back to OpenAI. Invalid assessments
@@ -63,7 +65,9 @@ def assess_inbox(df):
 
     if os.getenv("YESTERBOX_DISABLE_CACHE") != "1":
         try:
-            cache = AssessmentCache(profile["emailAddress"], model=MODEL)
+            mailbox = mailbox_email or (globals().get("profile") or
+                get_gmail_service().users().getProfile(userId="me").execute())["emailAddress"]
+            cache = AssessmentCache(mailbox, model=MODEL)
         except Exception as exc:
             print(f"  Cache unavailable ({type(exc).__name__}); using live assessments.")
 
@@ -104,8 +108,10 @@ def assess_inbox(df):
     return assessments
 
 
-def find_candidates(df, my_email, assessments):
+def find_candidates(df, my_email, assessments, gmail_service=None):
     """Recommend replies based on needs_reply, subject to Gmail safeguards."""
+    service = (gmail_service if gmail_service is not None
+               else globals().get("service") or get_gmail_service())
     candidates = []
     seen_threads = set()
     draft_threads = get_existing_draft_threads()
@@ -222,8 +228,10 @@ Rules:
     return ask_ai(system_prompt, context)
 
 
-def save_draft(candidate, reply_text, my_email):
+def save_draft(candidate, reply_text, my_email, gmail_service=None):
     """Save a Gmail draft only. This function never sends a message."""
+    service = (gmail_service if gmail_service is not None
+               else globals().get("service") or get_gmail_service())
     message = EmailMessage()
     message["From"] = my_email
     message["To"] = candidate["reply_to"]
@@ -260,12 +268,14 @@ def preview_email(body, max_sentences=4, max_chars=650):
 
 
 
-def build_manual_candidate(row, my_email):
+def build_manual_candidate(row, my_email, gmail_service=None):
     """Resolve a safe reply target for any selected incoming inbox message.
 
     Unlike find_candidates(), this does not require needs_reply=True. It does
     still enforce Gmail recipient, draft, and thread-freshness safeguards.
     """
+    service = (gmail_service if gmail_service is not None
+               else globals().get("service") or get_gmail_service())
     thread_id = str(row["gmail_thread_id"])
     message_id = str(row.name)
 
@@ -315,8 +325,10 @@ def build_manual_candidate(row, my_email):
     }
 
 
-def safe_to_save_now(candidate):
+def safe_to_save_now(candidate, gmail_service=None):
     """Recheck latest message and existing drafts immediately before writing."""
+    service = (gmail_service if gmail_service is not None
+               else globals().get("service") or get_gmail_service())
     if candidate["thread_id"] in get_existing_draft_threads():
         print("A Gmail draft already exists in this conversation. Nothing saved.")
         return False
@@ -388,6 +400,7 @@ def show_grounding_check(candidate, reply):
 
 
 def main():
+    service = globals().get("service") or get_gmail_service()
     my_email = service.users().getProfile(
         userId="me"
     ).execute()["emailAddress"].lower()

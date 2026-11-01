@@ -10,37 +10,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 from googleapiclient.errors import HttpError
 
-from gmail_auth import service
+from gmail_auth import get_gmail_service
 
-# Include today and the previous 3 calendar days
 TZ = ZoneInfo("America/Chicago")
-today = datetime.now(TZ).date()
-
-start = datetime.combine(
-    today - timedelta(days=3), time.min, tzinfo=TZ
-)
-
-end = datetime.combine(
-    today + timedelta(days=1), time.min, tzinfo=TZ
-)
-
-query = f"after:{int(start.timestamp())} before:{int(end.timestamp())}"
-
-#last three days
-# # Local date boundaries, excluding today
-# TZ = ZoneInfo("America/Chicago")
-# today = datetime.now(TZ).date()
-
-# start = datetime.combine(
-#     today - timedelta(days=3), time.min, tzinfo=TZ
-# )
-
-# end = datetime.combine(today, time.min, tzinfo=TZ)
-# # end = datetime.combine(
-# #     today + timedelta(days=1), time.min, tzinfo=TZ
-# # )
-
-# query = f"after:{int(start.timestamp())} before:{int(end.timestamp())}"
 
 
 class HTMLToText(HTMLParser):
@@ -69,7 +41,14 @@ def extract_body(email):
     return content
 
 
-def fetch_emails():
+def fetch_emails(gmail_service=None):
+    """Fetch inbox messages with an explicitly supplied Gmail client."""
+    service = gmail_service if gmail_service is not None else get_gmail_service()
+    # Compute date bounds per invocation (not at module import).
+    today = datetime.now(TZ).date()
+    start = datetime.combine(today - timedelta(days=3), time.min, tzinfo=TZ)
+    end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=TZ)
+    query = f"after:{int(start.timestamp())} before:{int(end.timestamp())}"
     rows = []
     skipped = []
     page_token = None
@@ -148,8 +127,8 @@ def fetch_emails():
 if __name__ == "__main__":
     df = fetch_emails()
 
-    print(f"\nDate range: {start.date()} through "
-          f"{end.date() - timedelta(days=1)}")
+    today = datetime.now(TZ).date()
+    print(f"\nDate range: {today - timedelta(days=3)} through {today}")
     print(f"Total emails retrieved: {len(df)}")
 
     if not df.empty:
