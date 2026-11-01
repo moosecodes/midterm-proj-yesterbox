@@ -88,7 +88,7 @@ class DraftSafetyTests(unittest.TestCase):
         fake_service = FakeGmailDrafts()
         save_draft = load_function(
             "gmail_drafts.py", "save_draft",
-            {"base64": base64, "EmailMessage": EmailMessage, "service": fake_service},
+            {"base64": base64, "EmailMessage": EmailMessage},
         )
         candidate = {
             "reply_to": "sender@example.org",
@@ -97,7 +97,7 @@ class DraftSafetyTests(unittest.TestCase):
             "references": "<earlier-1@example.org>",
             "thread_id": "thread-987",
         }
-        result = save_draft(candidate, "Thank you, I'll review it.", "owner@example.org")
+        result = save_draft(candidate, "Thank you, I'll review it.", "owner@example.org", gmail_service=fake_service)
         self.assertEqual(result["id"], "draft-test-123")
         self.assertEqual(len(fake_service.calls), 1)
         user_id, body = fake_service.calls[0]

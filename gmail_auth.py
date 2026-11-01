@@ -115,27 +115,3 @@ def get_gmail_profile(service):
     return service.users().getProfile(userId="me").execute()
 
 
-# Temporary compatibility for existing CLI modules.
-# Remove after callers migrate to get_gmail_service().
-_legacy_service = None
-_legacy_profile = None
-
-
-def __getattr__(name):
-    global _legacy_service, _legacy_profile
-
-    if name not in {"service", "profile"}:
-        raise AttributeError(
-            f"module {__name__!r} has no attribute {name!r}"
-        )
-
-    if _legacy_service is None:
-        _legacy_service = get_gmail_service()
-
-    if name == "service":
-        return _legacy_service
-
-    if _legacy_profile is None:
-        _legacy_profile = get_gmail_profile(_legacy_service)
-
-    return _legacy_profile

@@ -56,7 +56,7 @@ def write_replacement():
 
 def still_safe_to_draft(candidate, gmail_service=None):
     """Recheck Gmail just before saving; fail closed on API errors."""
-    service = gmail_service if gmail_service is not None else globals().get("service") or get_gmail_service()
+    service = gmail_service if gmail_service is not None else get_gmail_service()
     thread_id = candidate["thread_id"]
     if thread_id in get_existing_draft_threads(gmail_service=service):
         print("An existing draft was found in this conversation. Skipping.")

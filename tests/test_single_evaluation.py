@@ -56,7 +56,7 @@ def run_single(answers, *, eligible=True, reply='Received, thank you.'):
     c['assessment'] = a
     c['thread_id'] = 'thread-1'
     mocks = {
-        'service': Mock(),
+        'get_gmail_service': Mock(),
         'fetch_emails': Mock(return_value=df),
         'assess_inbox': Mock(return_value={'msg-1': a}),
         'find_candidates': Mock(return_value=[c] if eligible else []),
@@ -70,7 +70,7 @@ def run_single(answers, *, eligible=True, reply='Received, thank you.'):
         'textwrap': SimpleNamespace(fill=lambda s, width:s),
         'input': lambda _='': next(inputs),
     }
-    mocks['service'].users().getProfile().execute.return_value = {'emailAddress':'owner@example.com'}
+    mocks['get_gmail_service'].return_value.users().getProfile().execute.return_value = {'emailAddress':'owner@example.com'}
     inputs = iter(answers)
     main = load_func('main', mocks)
     output=io.StringIO()

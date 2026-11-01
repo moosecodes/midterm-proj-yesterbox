@@ -194,8 +194,12 @@ class CacheTests(unittest.TestCase):
         dataframe.__len__ = Mock(return_value=1)
         dataframe.iterrows = row_iter
         with redirect_stdout(io.StringIO()) as out:
-            first = ns["assess_inbox"](dataframe)
-            second = ns["assess_inbox"](dataframe)
+            first = ns["assess_inbox"](
+                dataframe, mailbox_email="owner@example.org"
+            )
+            second = ns["assess_inbox"](
+                dataframe, mailbox_email="owner@example.org"
+            )
         self.assertEqual(first, second)
         self.assertEqual(model.call_count, 1)
         self.assertIn("1 reused, 0 assessed live", out.getvalue())
