@@ -6,25 +6,26 @@ It reuses the Phase 1 assessment and recipient/thread safeguards in
 ``gmail_drafts.py``.
 """
 
-from gmail_auth import service
+from gmail_auth import get_gmail_service
 from gmail_fetch import fetch_emails
 from gmail_drafts import assess_inbox, find_candidates, generate_reply
 
 
-def main():
+def main(gmail_service=None):
+    service = gmail_service if gmail_service is not None else get_gmail_service()
     my_email = service.users().getProfile(
         userId="me"
     ).execute()["emailAddress"].lower()
 
-    df = fetch_emails()
+    df = fetch_emails(gmail_service=service)
     if df.empty:
         print("No inbox emails found for the configured date range.")
         print("No Gmail drafts created or sent.")
         return
 
     # Assess every retrieved message independently of priority.
-    assessments = assess_inbox(df)
-    candidates = find_candidates(df, my_email, assessments)
+    assessments = assess_inbox(df, mailbox_email=my_email)
+    candidates = find_candidates(df, my_email, assessments, gmail_service=service)
     suggested_count = sum(
         assessment["needs_reply"] for assessment in assessments.values()
     )

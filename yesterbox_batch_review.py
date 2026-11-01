@@ -10,7 +10,7 @@ Keep gmail_drafts.py, gmail_fetch.py, gmail_auth.py, email_assessment.py,
 and yesterbox_ai.py in the same project directory.
 """
 
-from gmail_auth import service
+from gmail_auth import get_gmail_service
 from gmail_fetch import fetch_emails
 from gmail_drafts import (
     assess_inbox,
@@ -54,10 +54,11 @@ def write_replacement():
     return replacement
 
 
-def still_safe_to_draft(candidate):
+def still_safe_to_draft(candidate, gmail_service=None):
     """Recheck Gmail just before saving; fail closed on API errors."""
+    service = gmail_service if gmail_service is not None else get_gmail_service()
     thread_id = candidate["thread_id"]
-    if thread_id in get_existing_draft_threads():
+    if thread_id in get_existing_draft_threads(gmail_service=service):
         print("An existing draft was found in this conversation. Skipping.")
         return False
 
@@ -76,7 +77,7 @@ def still_safe_to_draft(candidate):
     return True
 
 
-def review_proposal(number, total, candidate, reply, my_email, *, evaluator=None, evaluation_printer=None):
+def review_proposal(number, total, candidate, reply, my_email, *, evaluator=None, evaluation_printer=None, gmail_service=None):
     """Evaluate and review a proposal. Return 'saved', 'skipped', or 'quit'.
 
     Evaluation is advisory. Only the subsequent explicit CONFIRM creates a draft.
@@ -173,9 +174,10 @@ def review_proposal(number, total, candidate, reply, my_email, *, evaluator=None
             return "skipped"
 
         try:
-            if not still_safe_to_draft(candidate):
+            if not (still_safe_to_draft(candidate, gmail_service=gmail_service) if gmail_service is not None else still_safe_to_draft(candidate)):
                 return "skipped"
-            result = save_draft(candidate, final_text, my_email)
+            result = (save_draft(candidate, final_text, my_email, gmail_service=gmail_service)
+                      if gmail_service is not None else save_draft(candidate, final_text, my_email))
         except Exception as exc:
             # The API might have succeeded even if the response was lost.
             # Do NOT retry draft creation automatically.
@@ -188,18 +190,19 @@ def review_proposal(number, total, candidate, reply, my_email, *, evaluator=None
         return "saved"
 
 
-def main():
+def main(gmail_service=None):
+    service = gmail_service if gmail_service is not None else get_gmail_service()
     my_email = service.users().getProfile(userId="me").execute()[
         "emailAddress"
     ].lower()
-    df = fetch_emails()
+    df = fetch_emails(gmail_service=service)
     if df.empty:
         print("No emails found for the configured date range.")
         print("No Gmail drafts created or emails sent.")
         return
 
-    assessments = assess_inbox(df)
-    candidates = find_candidates(df, my_email, assessments)
+    assessments = assess_inbox(df, mailbox_email=my_email)
+    candidates = find_candidates(df, my_email, assessments, gmail_service=service)
     print("\n=== BATCH DRAFT REVIEW ===")
     print(f"Emails retrieved:              {len(df)}")
     print(f"Successfully assessed:        {len(assessments)}")
@@ -231,7 +234,7 @@ def main():
     counts = {"saved": 0, "skipped": 0, "quit": 0}
 
     for i, (candidate, reply) in enumerate(proposals, start=1):
-        result = review_proposal(i, len(proposals), candidate, reply, my_email)
+        result = review_proposal(i, len(proposals), candidate, reply, my_email, gmail_service=service)
         counts[result] += 1
         if result == "quit":
             break
