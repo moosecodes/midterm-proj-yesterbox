@@ -152,3 +152,20 @@ def retry_job(ident, *, claim_token, now=None):
              None if exhausted else _iso(current_dt + timedelta(seconds=delay)),
              _iso(current_dt), ident))
     return get_job(ident)
+
+
+def renew_lease(ident, *, claim_token, now=None):
+    """Extend only the active claim's lease; return False after recovery/loss.
+
+    The UPDATE is conditional on the claim token, so an abandoned worker
+    cannot extend a lease belonging to a replacement worker.
+    """
+    if not claim_token:
+        raise ValueError('A claim token is required')
+    current_dt = now or _now_dt()
+    with _db() as con:
+        cursor = con.execute('''UPDATE jobs SET lease_until=?, updated_at=?
+            WHERE id=? AND status='running' AND claim_token=?''',
+            (_iso(current_dt + timedelta(seconds=LEASE_SECONDS)),
+             _iso(current_dt), ident, claim_token))
+    return cursor.rowcount == 1
