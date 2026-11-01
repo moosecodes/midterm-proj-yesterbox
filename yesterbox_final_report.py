@@ -273,26 +273,28 @@ def generate_optional_ai_narrative(report, ask_ai):
     return ask_ai(instructions, json.dumps(facts, ensure_ascii=False))
 
 
-def main(argv=None):
+def main(argv=None, gmail_service=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-ai-narrative", action="store_true", help="Skip one optional OpenAI synthesis request")
     args = parser.parse_args(argv)
 
     # Lazy Gmail / OpenAI imports permit offline regression tests.
-    from gmail_fetch import fetch_emails, start, end
+    from gmail_fetch import fetch_emails, get_date_bounds
     from gmail_drafts import assess_inbox
-    from gmail_auth import service
+    from gmail_auth import get_gmail_service
+    service = gmail_service if gmail_service is not None else get_gmail_service()
     from yesterbox_ai import CATEGORIES, ask_ai
     from yesterbox_deadline_report import ask_date_review_json
 
-    df = fetch_emails()
+    df = fetch_emails(gmail_service=service)
     if df.empty:
         print("No inbox messages in the configured date range. No drafts created or sent.")
         return
-    assessments = assess_inbox(df)
     mailbox_email = service.users().getProfile(userId="me").execute()["emailAddress"]
+    assessments = assess_inbox(df, mailbox_email=mailbox_email)
     dates = build_deadline_report(df, assessments, mailbox_email, ask_date_review_json)
     report = build_final_report(df, assessments, dates, CATEGORIES, mailbox_email)
+    start, end = get_date_bounds()
     print_final_report(report, start.date(), (end - timedelta(days=1)).date())
 
     if not args.no_ai_narrative and report["executive"]["assessed"]:

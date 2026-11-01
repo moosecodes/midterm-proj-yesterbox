@@ -114,7 +114,8 @@ def find_candidates(df, my_email, assessments, gmail_service=None):
                else globals().get("service") or get_gmail_service())
     candidates = []
     seen_threads = set()
-    draft_threads = get_existing_draft_threads()
+    draft_threads = (get_existing_draft_threads(gmail_service=service)
+                     if gmail_service is not None else get_existing_draft_threads())
 
     for message_id, row in df.iterrows():
         assessment = assessments.get(message_id)
@@ -279,7 +280,8 @@ def build_manual_candidate(row, my_email, gmail_service=None):
     thread_id = str(row["gmail_thread_id"])
     message_id = str(row.name)
 
-    if thread_id in get_existing_draft_threads():
+    if thread_id in (get_existing_draft_threads(gmail_service=service)
+                     if gmail_service is not None else get_existing_draft_threads()):
         raise ValueError("This conversation already contains a Gmail draft.")
 
     thread = service.users().threads().get(
@@ -329,7 +331,8 @@ def safe_to_save_now(candidate, gmail_service=None):
     """Recheck latest message and existing drafts immediately before writing."""
     service = (gmail_service if gmail_service is not None
                else globals().get("service") or get_gmail_service())
-    if candidate["thread_id"] in get_existing_draft_threads():
+    if candidate["thread_id"] in (get_existing_draft_threads(gmail_service=service)
+                                  if gmail_service is not None else get_existing_draft_threads()):
         print("A Gmail draft already exists in this conversation. Nothing saved.")
         return False
 
@@ -404,13 +407,13 @@ def main():
     my_email = service.users().getProfile(
         userId="me"
     ).execute()["emailAddress"].lower()
-    df = fetch_emails().copy()
+    df = fetch_emails(gmail_service=service).copy()
     if df.empty:
         print("No matching inbox emails found.")
         return
 
-    assessments = assess_inbox(df)
-    candidates = find_candidates(df, my_email, assessments)
+    assessments = assess_inbox(df, mailbox_email=my_email)
+    candidates = find_candidates(df, my_email, assessments, gmail_service=service)
     candidates_by_id = {candidate["row"].name: candidate for candidate in candidates}
     suggested = sum(bool(a["needs_reply"]) for a in assessments.values())
 
@@ -477,7 +480,7 @@ def main():
     if candidate is None:
         print("\nAI draft unavailable for this message; manual drafting is optional.")
         try:
-            candidate = build_manual_candidate(selected_row, my_email)
+            candidate = build_manual_candidate(selected_row, my_email, gmail_service=service)
         except ValueError as exc:
             print(f"Cannot safely draft a threaded reply: {exc}")
             print("Nothing created or sent.")
@@ -552,9 +555,9 @@ def main():
         return
 
     try:
-        if not safe_to_save_now(candidate):
+        if not safe_to_save_now(candidate, gmail_service=service):
             return
-        result = save_draft(candidate, final_reply, my_email)
+        result = save_draft(candidate, final_reply, my_email, gmail_service=service)
     except Exception as exc:
         print(f"Could not confirm Gmail draft creation ({type(exc).__name__}): {exc}")
         print("Check Gmail Drafts before retrying; no automatic retry will occur.")

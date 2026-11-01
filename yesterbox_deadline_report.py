@@ -251,18 +251,19 @@ def print_deadline_report(report):
     print("A past due date does not establish that an action remains incomplete.")
 
 
-def main():
+def main(gmail_service=None):
     # Lazy imports ensure offline tests make no Gmail/OpenAI connections.
     from gmail_fetch import fetch_emails
     from gmail_drafts import assess_inbox
-    from gmail_auth import service
+    from gmail_auth import get_gmail_service
+    service = gmail_service if gmail_service is not None else get_gmail_service()
 
     my_email = service.users().getProfile(userId="me").execute()["emailAddress"].lower()
-    df = fetch_emails()
+    df = fetch_emails(gmail_service=service)
     if df.empty:
         print("No emails in the configured date range. No drafts created or sent.")
         return
-    assessments = assess_inbox(df)
+    assessments = assess_inbox(df, mailbox_email=my_email)
     report = build_deadline_report(df, assessments, my_email, ask_date_review_json)
     print_deadline_report(report)
     print("\nREAD-ONLY REPORT COMPLETE. No Gmail drafts created or emails sent.")

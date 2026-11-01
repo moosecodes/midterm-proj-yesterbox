@@ -41,13 +41,19 @@ def extract_body(email):
     return content
 
 
+def get_date_bounds(now=None):
+    """Return timezone-aware [start, end) calendar-day boundaries."""
+    today = (now or datetime.now(TZ)).astimezone(TZ).date()
+    start = datetime.combine(today - timedelta(days=3), time.min, tzinfo=TZ)
+    end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=TZ)
+    return start, end
+
+
 def fetch_emails(gmail_service=None):
     """Fetch inbox messages with an explicitly supplied Gmail client."""
     service = gmail_service if gmail_service is not None else get_gmail_service()
     # Compute date bounds per invocation (not at module import).
-    today = datetime.now(TZ).date()
-    start = datetime.combine(today - timedelta(days=3), time.min, tzinfo=TZ)
-    end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=TZ)
+    start, end = get_date_bounds()
     query = f"after:{int(start.timestamp())} before:{int(end.timestamp())}"
     rows = []
     skipped = []
