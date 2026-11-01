@@ -5,6 +5,7 @@
 .envrc
 credentials.json
 token.json
+token_account*.json
 token_*.json
 
 # Local application data
