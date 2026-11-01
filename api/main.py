@@ -75,3 +75,79 @@ def inbox(service=Depends(gmail_client)):
         # Do not return email contents, access tokens or upstream error details.
         raise HTTPException(status_code=502, detail="Unable to retrieve inbox") from exc
     return InboxResponse(account=account, count=len(messages), messages=messages)
+
+class AssessmentItem(BaseModel):
+    message_id: str
+    category: str
+    priority: str
+    needs_reply: bool
+    summary: str
+    recommended_action: str
+    deadline: str | None = None
+
+
+class AssessmentError(BaseModel):
+    message_id: str
+    code: str = "assessment_unavailable"
+
+
+class AssessmentResponse(BaseModel):
+    account: str
+    count: int = Field(ge=0)
+    assessed: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    assessments: list[AssessmentItem]
+    errors: list[AssessmentError]
+
+
+def assessment_reader(service):
+    """Run existing validated assessment/cache pipeline with this account's identity.
+
+    Never drafts or sends. API response excludes email bodies and raw exceptions.
+    """
+    from gmail_auth import get_gmail_profile
+    from gmail_drafts import assess_inbox
+
+    account = get_gmail_profile(service)["emailAddress"]
+    frame = inbox_reader(service)
+    results = assess_inbox(frame, mailbox_email=account)
+    return account, frame, results
+
+
+@app.get(
+    "/api/v1/inbox/assessments",
+    response_model=AssessmentResponse,
+    dependencies=[Depends(require_api_key)],
+)
+def inbox_assessments(service=Depends(gmail_client)):
+    """Read-only email triage. May incur LLM API charges on cache misses."""
+    from email_assessment import validate_assessment
+
+    try:
+        account, frame, raw_results = assessment_reader(service)
+        successful = []
+        failures = []
+        for message_id in frame.index:
+            ident = str(message_id)
+            assessment = raw_results.get(message_id)
+            if assessment is None:
+                failures.append(AssessmentError(message_id=ident))
+                continue
+            try:
+                validated = validate_assessment(assessment)
+                successful.append(AssessmentItem(message_id=ident, **validated))
+            except (ValueError, TypeError):
+                failures.append(AssessmentError(message_id=ident))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Unable to assess inbox") from exc
+
+    return AssessmentResponse(
+        account=account,
+        count=len(frame),
+        assessed=len(successful),
+        failed=len(failures),
+        assessments=successful,
+        errors=failures,
+    )
