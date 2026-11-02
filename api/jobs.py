@@ -39,6 +39,7 @@ def _db():
         'next_run_at': 'TEXT',
         'lease_until': 'TEXT',
         'claim_token': 'TEXT',
+        'owner_id': 'TEXT',
     }
     for name, definition in additions.items():
         if name not in columns:
@@ -56,27 +57,26 @@ def _public(row, *, include_result=True):
     return item
 
 
-def create_job():
+def create_job(*, owner_id=None):
     now = _iso(_now_dt())
     ident = str(uuid4())
     with _db() as con:
-        con.execute('INSERT INTO jobs (id,kind,status,created_at,updated_at,next_run_at) VALUES (?,?,?,?,?,?)',
-                    (ident, 'inbox_assessments', 'queued', now, now, now))
+        con.execute('INSERT INTO jobs (id,kind,status,created_at,updated_at,next_run_at,owner_id) VALUES (?,?,?,?,?,?,?)',
+                    (ident, 'inbox_assessments', 'queued', now, now, now, owner_id))
     return get_job(ident)
 
 
-def get_job(ident):
+def get_job(ident, *, owner_id=None):
     with _db() as con:
-        row = con.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone()
+        row = con.execute('SELECT * FROM jobs WHERE id=? AND owner_id=?', (ident, owner_id)).fetchone() if owner_id is not None else con.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone()
     return _public(row) if row else None
 
 
-def list_jobs(*, limit=25, offset=0):
+def list_jobs(*, limit=25, offset=0, owner_id=None):
     if not (1 <= limit <= 100 and 0 <= offset <= 10000):
         raise ValueError('Invalid pagination')
     with _db() as con:
-        rows = con.execute('''SELECT * FROM jobs ORDER BY created_at DESC, id DESC
-                              LIMIT ? OFFSET ?''', (limit, offset)).fetchall()
+        rows = con.execute('''SELECT * FROM jobs WHERE owner_id=? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?''', (owner_id, limit, offset)).fetchall() if owner_id is not None else con.execute('''SELECT * FROM jobs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?''', (limit, offset)).fetchall()
     return [_public(row, include_result=False) for row in rows]
 
 
@@ -98,14 +98,17 @@ def recover_stale(*, now=None):
     return len(stale)
 
 
-def claim_next(*, with_token=False, now=None):
+def claim_next(*, with_token=False, now=None, owner_mode="legacy"):
+    if owner_mode not in ("legacy", "tenant"):
+        raise ValueError("Invalid worker mode")
     current_dt = now or _now_dt()
     current = _iso(current_dt)
     recover_stale(now=current_dt)
     with _db() as con:
         con.execute('BEGIN IMMEDIATE')
-        row = con.execute('''SELECT id FROM jobs WHERE status='queued'
-            AND (next_run_at IS NULL OR next_run_at <= ?)
+        ownership_clause = 'owner_id IS NOT NULL' if owner_mode == 'tenant' else 'owner_id IS NULL'
+        row = con.execute(f'''SELECT id, owner_id FROM jobs WHERE status='queued'
+            AND (next_run_at IS NULL OR next_run_at <= ?) AND {ownership_clause}
             ORDER BY created_at,id LIMIT 1''', (current,)).fetchone()
         if row is None:
             return None
@@ -114,7 +117,7 @@ def claim_next(*, with_token=False, now=None):
         con.execute('''UPDATE jobs SET status='running', attempts=attempts+1,
             lease_until=?, claim_token=?, error_code=NULL, updated_at=? WHERE id=?''',
             (_iso(current_dt + timedelta(seconds=LEASE_SECONDS)), token, current, ident))
-    return (ident, token) if with_token else ident
+    return (ident, token, row['owner_id']) if with_token and owner_mode == 'tenant' else ((ident, token) if with_token else ident)
 
 
 def finish_job(ident, *, result=None, error_code=None, claim_token=None):
@@ -169,3 +172,14 @@ def renew_lease(ident, *, claim_token, now=None):
             (_iso(current_dt + timedelta(seconds=LEASE_SECONDS)),
              _iso(current_dt), ident, claim_token))
     return cursor.rowcount == 1
+
+
+def get_owned_job(ident, owner_id):
+    if not owner_id:
+        raise ValueError('Owner is required')
+    return get_job(ident, owner_id=owner_id)
+
+def list_owned_jobs(owner_id, *, limit=25, offset=0):
+    if not owner_id:
+        raise ValueError('Owner is required')
+    return list_jobs(limit=limit, offset=offset, owner_id=owner_id)

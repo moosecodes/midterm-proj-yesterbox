@@ -1,0 +1,70 @@
+"""Session-authenticated, read-only tenant API. Never accepts identity from headers."""
+import json
+from fastapi import APIRouter, Depends, HTTPException, Request
+from api.account_store import load_credentials, CredentialStoreError
+from api.jobs import create_job, get_owned_job, list_owned_jobs
+
+router = APIRouter(prefix="/api/v2", tags=["account-api"])
+
+def current_user(request: Request):
+    try:
+        user_id = request.session.get("user_id")
+    except AssertionError:
+        user_id = None
+    if not user_id:
+        raise HTTPException(401, "Not authenticated")
+    return user_id
+
+def user_gmail_service(user_id: str):
+    try:
+        payload = load_credentials(user_id)
+        if not payload:
+            raise HTTPException(403, "Google account not connected")
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build
+        info = json.loads(payload)
+        credentials = Credentials.from_authorized_user_info(info)
+        # Google client will use only this user's credentials. No desktop fallback.
+        return build("gmail", "v1", credentials=credentials, cache_discovery=False)
+    except HTTPException:
+        raise
+    except (CredentialStoreError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(503, "Google connection unavailable") from exc
+
+@router.get("/inbox")
+def inbox(user_id: str = Depends(current_user)):
+    from gmail_fetch import fetch_emails
+    try:
+        service = user_gmail_service(user_id)
+        account = service.users().getProfile(userId="me").execute()["emailAddress"]
+        frame = fetch_emails(gmail_service=service)
+        return {"account": account, "count": len(frame), "messages": [
+            {"message_id": str(i), "date_received": str(r["date_received"]),
+             "sender": str(r["sender"]), "subject": str(r["subject"])}
+            for i, r in frame.iterrows()]}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, "Unable to retrieve inbox") from exc
+
+@router.post("/jobs/assessments", status_code=202)
+def queue_assessment(user_id: str = Depends(current_user)):
+    # Fail before queueing if account connection has been removed.
+    user_gmail_service(user_id)
+    return create_job(owner_id=user_id)
+
+@router.get("/jobs/{job_id}")
+def job_status(job_id: str, user_id: str = Depends(current_user)):
+    job = get_owned_job(job_id, user_id)
+    if job is None:
+        raise HTTPException(404, "Job not found")
+    return job
+
+@router.get("/jobs")
+def history(limit: int = 25, offset: int = 0, user_id: str = Depends(current_user)):
+    if not 1 <= limit <= 100 or not 0 <= offset <= 10000:
+        raise HTTPException(422, "Invalid pagination")
+    return {"jobs": list_owned_jobs(user_id, limit=limit, offset=offset)}
+
+def install_tenant_api(app):
+    app.include_router(router)

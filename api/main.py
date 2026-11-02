@@ -25,6 +25,8 @@ class InboxResponse(BaseModel):
 
 def require_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
     """Fail closed if no local development API key has been configured."""
+    if os.getenv("YESTERBOX_MULTIUSER") == "1":
+        raise HTTPException(status_code=403, detail="Legacy API disabled in multi-user mode")
     expected = os.getenv("YESTERBOX_API_KEY")
     if not expected:
         raise HTTPException(status_code=503, detail="API access not configured")
@@ -176,3 +178,12 @@ def job_history(limit: int = 25, offset: int = 0):
     if not 1 <= limit <= 100 or not 0 <= offset <= 10000:
         raise HTTPException(status_code=422, detail="Invalid pagination")
     return {"jobs": list_jobs(limit=limit, offset=offset)}
+
+
+# Explicit opt-in: protects old shared-key routes from cross-account access.
+if os.getenv("YESTERBOX_MULTIUSER") == "1":
+    from api.web_auth import install_web_auth
+    if not install_web_auth(app):
+        raise RuntimeError("Session secret required for multi-user mode")
+    from api.tenant import install_tenant_api
+    install_tenant_api(app)
