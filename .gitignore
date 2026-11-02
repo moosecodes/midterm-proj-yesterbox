@@ -4,6 +4,7 @@
 !.env.example
 .envrc
 credentials.json
+credentials-web.json
 token.json
 token_account*.json
 token_*.json
@@ -22,3 +23,4 @@ __pycache__/
 # Editor and system
 .DS_Store
 .vscode/
+.env.docker.local

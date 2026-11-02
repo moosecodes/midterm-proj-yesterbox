@@ -1,0 +1,34 @@
+# Local development only: HTTP and localhost binding; never expose publicly.
+# Copy to project root as compose.local.yaml or pass -f deploy/compose.local.yaml
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - '127.0.0.1:8000:8000'
+    env_file: ../.env.docker.local
+    environment:
+      YESTERBOX_MULTIUSER: '1'
+      YESTERBOX_JOBS_DB: /app/.yesterbox_cache/api_jobs.sqlite3
+      YESTERBOX_ACCOUNTS_DB: /app/.yesterbox_cache/accounts.sqlite3
+      YESTERBOX_WORKER_STATE_DB: /app/.yesterbox_cache/worker_state.sqlite3
+    volumes:
+      - yesterbox-data:/app/.yesterbox_cache
+      - ../credentials-web.json:/app/credentials-web.json:ro
+    command: ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file: ../.env.docker.local
+    environment:
+      YESTERBOX_MULTIUSER: '1'
+      YESTERBOX_JOBS_DB: /app/.yesterbox_cache/api_jobs.sqlite3
+      YESTERBOX_ACCOUNTS_DB: /app/.yesterbox_cache/accounts.sqlite3
+      YESTERBOX_WORKER_STATE_DB: /app/.yesterbox_cache/worker_state.sqlite3
+    volumes:
+      - yesterbox-data:/app/.yesterbox_cache
+    command: ["python", "-m", "api.worker_monitor", "--mode", "tenant", "--interval", "5"]
+volumes:
+  yesterbox-data:

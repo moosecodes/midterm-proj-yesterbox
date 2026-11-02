@@ -1,0 +1,2 @@
+# Install in addition to requirements.txt and requirements-api.txt
+cryptography>=43,<48
