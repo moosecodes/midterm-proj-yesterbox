@@ -2,7 +2,7 @@
 
 Identity comes ONLY from a Google-verified ID token, never a request parameter.
 This adds a separate web login and does not yet change the legacy API-key routes.
-The signed cookie session contains only a user ID and temporary OAuth parameters.
+The signed cookie contains only opaque session and OAuth state references.
 """
 import os
 import secrets
@@ -29,6 +29,8 @@ def _configuration():
     redirect_uri = os.getenv("YESTERBOX_GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/auth/callback")
     if not Path(client_file).is_file():
         raise HTTPException(503, "Google web login is not configured")
+    if os.getenv("YESTERBOX_ENV") == "production" and not redirect_uri.startswith("https://"):
+        raise HTTPException(503, "Production OAuth redirect must use HTTPS")
     if not redirect_uri.startswith(("http://127.0.0.1:", "http://localhost:", "https://")):
         raise HTTPException(503, "Invalid OAuth redirect configuration")
     return client_file, redirect_uri
@@ -63,24 +65,22 @@ def login(request: Request):
     flow = _flow(client_file, redirect_uri)
     nonce = secrets.token_urlsafe(32)
     url, state = flow.authorization_url(access_type="offline", prompt="consent", nonce=nonce)
-    oauth_state_store.register(state)
+    oauth_state_store.register(state, nonce=nonce, verifier=flow.code_verifier)
     request.session["oauth_state"] = state
-    request.session["oauth_nonce"] = nonce
-    request.session["oauth_code_verifier"] = flow.code_verifier
     return RedirectResponse(url, status_code=302)
 
 
 @router.get("/callback")
 def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
     expected_state = request.session.pop("oauth_state", None)
-    nonce = request.session.pop("oauth_nonce", None)
-    verifier = request.session.pop("oauth_code_verifier", None)
-    if not expected_state or not nonce or not verifier or not state or not secrets.compare_digest(expected_state, state):
+    if not expected_state or not state or not secrets.compare_digest(expected_state, state):
         raise HTTPException(400, "OAuth state invalid or expired")
     # The browser cookie alone cannot enforce one-time use across concurrent requests.
     # Consume the hashed state atomically before exchanging the authorization code.
-    if not oauth_state_store.consume(state):
+    context = oauth_state_store.consume(state)
+    if not context:
         raise HTTPException(400, "OAuth state expired or already used")
+    nonce, verifier = context["nonce"], context["verifier"]
     if error or not code:
         raise HTTPException(400, "OAuth authorization was not completed")
     client_file, redirect_uri = _configuration()
@@ -171,6 +171,15 @@ def install_web_auth(app):
     # Fail closed on web auth if secret is missing: no guessable session keys.
     if not secret or len(secret) < 32:
         return False
+    if os.getenv("YESTERBOX_ENV") == "production":
+        if os.getenv("YESTERBOX_COOKIE_SECURE") != "1":
+            raise RuntimeError("Production requires secure session cookies")
+        if os.getenv("OAUTHLIB_INSECURE_TRANSPORT") == "1":
+            raise RuntimeError("Insecure OAuth transport forbidden in production")
+        from urllib.parse import urlsplit
+        target = urlsplit(os.getenv("YESTERBOX_GOOGLE_REDIRECT_URI", ""))
+        if target.scheme != "https" or not target.netloc:
+            raise RuntimeError("Production requires HTTPS OAuth redirect URI")
     app.add_middleware(
         SessionMiddleware,
         secret_key=secret,
