@@ -12,6 +12,10 @@ app = FastAPI(title="Yesterbox API", version="0.1.0")
 from api.security_controls import install_security_controls
 
 install_security_controls(app)
+
+from api.operations import install_operations
+
+install_operations(app)
 class InboxItem(BaseModel):
     message_id: str
     date_received: str
