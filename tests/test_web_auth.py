@@ -32,11 +32,10 @@ def test_callback_rejects_missing_state_without_google_access():
         assert response.status_code == 400
 
 
-def test_logout_anonymous_clears_session():
+def test_logout_anonymous_rejected():
     with app_client() as client:
         response = client.post('/auth/logout')
-        assert response.status_code == 200
-        assert response.json() == {"authenticated": False}
+        assert response.status_code == 401
 
 
 def test_login_requires_configured_web_client():

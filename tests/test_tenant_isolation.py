@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from starlette.middleware.sessions import SessionMiddleware
+from api import session_store
 
 from api.jobs import create_job, get_owned_job, list_owned_jobs, claim_next
 from api.tenant import install_tenant_api
@@ -17,13 +18,16 @@ from api.worker import run_once
 def isolated(monkeypatch):
     with tempfile.TemporaryDirectory() as tmp:
         monkeypatch.setenv('YESTERBOX_JOBS_DB', str(Path(tmp)/'jobs.sqlite3'))
+        monkeypatch.setenv('YESTERBOX_SESSIONS_DB', str(Path(tmp)/'sessions.sqlite3'))
         app = FastAPI()
         app.add_middleware(SessionMiddleware, secret_key='x'*48)
         install_tenant_api(app)
         @app.post('/test-session/{identity}')
         def session(identity: str, request: Request):
-            request.session['user_id'] = identity
-            return {'ok': True}
+            sid, csrf = session_store.issue(identity)
+            request.session['sid'] = sid
+            request.session['csrf'] = csrf
+            return {'ok': True, 'csrf_token': csrf}
         yield TestClient(app)
 
 def test_anonymous_forbidden(isolated):
@@ -51,12 +55,12 @@ def test_spoofing_header_and_query_does_not_grant_access(isolated):
     assert response.status_code == 404
 
 def test_tenant_enqueue_requires_connection(isolated):
-    isolated.post('/test-session/a')
+    csrf = isolated.post('/test-session/a').json()['csrf_token']
     with patch('api.tenant.user_gmail_service', side_effect=Exception('not configured')):
         with pytest.raises(Exception):
-            isolated.post('/api/v2/jobs/assessments')
+            isolated.post('/api/v2/jobs/assessments', headers={'X-CSRF-Token': csrf})
     with patch('api.tenant.user_gmail_service', return_value=object()):
-        response = isolated.post('/api/v2/jobs/assessments')
+        response = isolated.post('/api/v2/jobs/assessments', headers={'X-CSRF-Token': csrf})
     assert response.status_code == 202
     ident = response.json()['id']
     assert get_owned_job(ident, 'a')['owner_id'] == 'a'

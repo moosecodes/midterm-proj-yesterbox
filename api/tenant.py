@@ -2,13 +2,16 @@
 import json
 from fastapi import APIRouter, Depends, HTTPException, Request
 from api.account_store import load_credentials, CredentialStoreError
+from api import session_store
+from api.web_auth import require_csrf
 from api.jobs import create_job, get_owned_job, list_owned_jobs
 
 router = APIRouter(prefix="/api/v2", tags=["account-api"])
 
 def current_user(request: Request):
     try:
-        user_id = request.session.get("user_id")
+        record = session_store.resolve(request.session.get("sid"))
+        user_id = record["user_id"] if record else None
     except AssertionError:
         user_id = None
     if not user_id:
@@ -48,7 +51,8 @@ def inbox(user_id: str = Depends(current_user)):
         raise HTTPException(502, "Unable to retrieve inbox") from exc
 
 @router.post("/jobs/assessments", status_code=202)
-def queue_assessment(user_id: str = Depends(current_user)):
+def queue_assessment(request: Request, user_id: str = Depends(current_user)):
+    require_csrf(request)
     # Fail before queueing if account connection has been removed.
     user_gmail_service(user_id)
     return create_job(owner_id=user_id)
