@@ -1,0 +1,13 @@
+# Use a real public domain with DNS pointing to the host and ports 80/443 reachable.
+# Caddy requests ACME certificates automatically when configured correctly.
+{$YESTERBOX_DOMAIN} {
+    encode zstd gzip
+    # Access logs intentionally omitted because OAuth callback URLs contain auth codes.
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+    reverse_proxy api:8000
+}
