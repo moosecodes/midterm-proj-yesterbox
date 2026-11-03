@@ -11,13 +11,14 @@ const dateNumber = (value: string) => {
   return match ? new Date(Number(match[3]), Number(match[1]) - 1, Number(match[2])).getTime() : 0
 }
 
-export default function InboxView({ messages, assessments, count }: {
-  messages: Message[]; assessments: Assessment[]; count: number
+export default function InboxView({ messages, assessments, count, focusId }: {
+  messages: Message[]; assessments: Assessment[]; count: number; focusId?: string | null
 }) {
   const [query, setQuery] = useState('')
   const [priority, setPriority] = useState<Priority>('all')
   const [sort, setSort] = useState<Sort>('newest')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(focusId || null)
+  useEffect(() => { if (focusId) setSelectedId(focusId) }, [focusId])
   const [detail, setDetail] = useState<MessageDetail | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)

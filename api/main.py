@@ -1,4 +1,7 @@
-"""Local-development read-only API; no Gmail drafts or send operations."""
+"""Yesterbox API with authenticated inbox assessment and human-approved Gmail drafts.
+
+Email sending is never performed by this API.
+"""
 
 import os
 import secrets
@@ -195,6 +198,8 @@ if os.getenv("YESTERBOX_MULTIUSER") == "1":
     from api.tenant import install_tenant_api
     install_tenant_api(app)
 
-    # Step 10B: Authenticated, read-only Gmail message details
     from api.message_detail import install_message_detail
     install_message_detail(app)
+
+    from api.draft_review import install_draft_review
+    install_draft_review(app)

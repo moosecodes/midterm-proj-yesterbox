@@ -6,6 +6,9 @@ export type Assessment = { message_id: string; category: string; priority: strin
 export type JobResult = { account: string; count: number; assessed: number; failed: number; assessments: Assessment[]; errors: unknown[] }
 export type Job = { id: string; kind: string; status: string; created_at: string; updated_at: string; error_code: string | null; attempts: number; result?: JobResult | null }
 
+export type DraftPreview = { message_id: string; to: string; subject: string; body: string; saved: false }
+export type DraftSaved = { saved: true; draft_id: string; thread_id: string; sent: false }
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
@@ -29,6 +32,14 @@ export const api = {
   async queueAssessments(): Promise<Job> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
     return request<Job>('/api/v2/jobs/assessments', { method: 'POST', headers: { 'X-CSRF-Token': csrf_token } })
+  },
+  async previewDraft(messageId: string): Promise<DraftPreview> {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    return request<DraftPreview>('/api/v2/drafts/preview', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token }, body: JSON.stringify({ message_id: messageId }) })
+  },
+  async saveDraft(messageId: string, body: string): Promise<DraftSaved> {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    return request<DraftSaved>('/api/v2/drafts/save', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token }, body: JSON.stringify({ message_id: messageId, body, approved: true }) })
   },
   async logout(): Promise<void> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')

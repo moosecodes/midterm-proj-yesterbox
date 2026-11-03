@@ -144,12 +144,19 @@ def require_csrf(request: Request):
     if not session_store.resolve(sid):
         raise HTTPException(401, "Not authenticated")
     origin = request.headers.get("origin")
+    iorigin = request.headers.get("origin")
+
     if origin:
-        from urllib.parse import urlsplit
-        # Local dev: allow exact same-origin only; no wildcard origins.
-        target = urlsplit(str(request.base_url))
-        source = urlsplit(origin)
-        if (source.scheme, source.netloc) != (target.scheme, target.netloc):
+        allowed_origins = {str(request.base_url).rstrip("/")}
+
+        # Permit an explicitly configured React development origin.
+        # Production continues to enforce same-origin requests.
+        if os.getenv("YESTERBOX_ENV") != "production":
+            frontend_origin = os.getenv("YESTERBOX_FRONTEND_ORIGIN")
+            if frontend_origin:
+                allowed_origins.add(frontend_origin.rstrip("/"))
+
+        if origin not in allowed_origins:
             raise HTTPException(403, "CSRF verification failed")
     if not session_store.check_csrf(sid, request.headers.get("x-csrf-token")):
         raise HTTPException(403, "CSRF verification failed")
