@@ -1,0 +1,6 @@
+{
+  "min_coverage": 0.95,
+  "min_reply_f1": 0.80,
+  "min_priority_macro_f1": 0.70,
+  "min_deadline_exact_accuracy": 0.80
+}
