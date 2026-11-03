@@ -136,7 +136,9 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
             "Do not include a signature or email headers. Do not promise to send anything. "
             "Respond to the actual sender, politely and concisely."
         )
-        text = ask_ai(prompt, f"Subject: {context['subject'][:300]}\nFrom: {context['to']}\nOriginal email:\n{context['body']}")
+        from api.usage import usage_scope
+        with usage_scope(user_id, operation="draft_preview"):
+            text = ask_ai(prompt, f"Subject: {context['subject'][:300]}\nFrom: {context['to']}\nOriginal email:\n{context['body']}")
         if not text.strip() or len(text) > 8000:
             raise ValueError("Invalid draft text")
     except Exception as exc:

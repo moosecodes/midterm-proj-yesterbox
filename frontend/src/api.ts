@@ -19,7 +19,13 @@ export type OperationalMetrics = {
   total_assessed_messages: number; total_failed_messages: number;
   end_to_end_seconds: { p50: number | null; p95: number | null; count: number };
   safe_error_codes: Record<string, number>;
-  token_usage: { status: string; prompt_tokens: number | null; completion_tokens: number | null; estimated_usd: number | null };
+  token_usage: {
+    status: 'tracked' | 'no_recorded_calls'; scope: string;
+    calls: number; prompt_tokens: number; completion_tokens: number;
+    priced_calls: number; estimated_usd: number | null; fully_priced: boolean;
+    by_operation: { operation: string; model: string; calls: number; prompt_tokens: number;
+      completion_tokens: number; priced_calls: number; estimated_usd: number | null }[];
+  };
 }
 
 export class ApiError extends Error {

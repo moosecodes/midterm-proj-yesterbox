@@ -177,6 +177,9 @@ IMPORTANT DECISION RULES:
         ],
     )
 
+    from api.usage import record_response
+    record_response(response)
+
     raw = response.choices[0].message.content
     if not raw:
         raise ValueError("OpenAI returned an empty assessment")

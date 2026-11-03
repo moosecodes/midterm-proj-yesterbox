@@ -52,6 +52,9 @@ def ask_ai(system_prompt, email_text):
             f"OpenAI request failed (HTTP {exc.status_code})."
         ) from exc
 
+    from api.usage import record_response
+    record_response(response)
+
     if not response.choices or not response.choices[0].message.content:
         raise ValueError("OpenAI returned no response text.")
     content = response.choices[0].message.content.strip()

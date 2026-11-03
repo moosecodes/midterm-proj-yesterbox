@@ -83,7 +83,9 @@ def run_once(processor=None, *, heartbeat_interval=HEARTBEAT_SECONDS, owner_mode
     thread.start()
     try:
         try:
-            result = processor() if processor else execute_assessment_job(user_id)
+            from api.usage import usage_scope
+            with usage_scope(user_id, operation="assessment", job_id=ident):
+                result = processor() if processor else execute_assessment_job(user_id)
         except Exception as exc:
             logger.error(
                 "Assessment job %s failed: %s: %s",

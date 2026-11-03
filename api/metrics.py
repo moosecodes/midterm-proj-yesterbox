@@ -70,7 +70,7 @@ def summarize_jobs(rows, *, now=None):
         'total_assessed_messages': assessed, 'total_failed_messages': failed_assessments,
         'end_to_end_seconds': {'p50': _percentile(durations, .50), 'p95': _percentile(durations, .95), 'count': len(durations)},
         'safe_error_codes': dict(errors),
-        'token_usage': {'status': 'not_instrumented', 'prompt_tokens': None, 'completion_tokens': None, 'estimated_usd': None},
+        'token_usage': {'status': 'no_recorded_calls', 'scope': 'instrumented_calls_only', 'calls': 0, 'prompt_tokens': 0, 'completion_tokens': 0, 'priced_calls': 0, 'estimated_usd': None, 'fully_priced': False, 'by_operation': []},
     }
 
 @router.get('/metrics')
@@ -81,7 +81,10 @@ def metrics(user_id: str = Depends(current_user)):
         rows = db.execute('''SELECT status, attempts, error_code, created_at, updated_at, result_json
             FROM jobs WHERE owner_id=? ORDER BY created_at DESC, id DESC LIMIT ?''',
             (user_id, MAX_SCAN)).fetchall()
-    return summarize_jobs(rows)
+    from api.usage import summarize_owner
+    report = summarize_jobs(rows)
+    report["token_usage"] = summarize_owner(user_id)
+    return report
 
 def install_metrics(app):
     app.include_router(router)
