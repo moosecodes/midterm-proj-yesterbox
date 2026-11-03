@@ -9,6 +9,12 @@ from fastapi import HTTPException
 from api import draft_review as dr
 
 
+@pytest.fixture(autouse=True)
+def isolated_draft_ledger(monkeypatch, tmp_path):
+    # Do not let offline mocked Gmail calls write to the real app approval DB.
+    monkeypatch.setenv("YESTERBOX_DRAFT_LEDGER_DB", str(tmp_path / "test_draft_ledger.sqlite3"))
+
+
 class Operation:
     def __init__(self, data):
         self.data = data
@@ -54,9 +60,7 @@ def test_only_explicitly_approved_save(monkeypatch):
     result = dr.save_draft(dr.SaveRequest(message_id="18abcdef0123456", body="Thank you", approved=True), SimpleNamespace(), "user1")
     assert result["saved"] is True and result["sent"] is False
     assert len(gmail.saved) == 1
-    email = BytesParser(policy=policy.default).parsebytes(
-        base64.urlsafe_b64decode(gmail.saved[0]["message"]["raw"])
-    )
+    email = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(gmail.saved[0]["message"]["raw"]))
     assert email["To"] == "someone@example.org"
     assert email["In-Reply-To"] == "<abc@example.org>"
     assert email.get_content().strip() == "Thank you"
@@ -90,3 +94,32 @@ def test_rejects_invalid_message_id():
 def test_reply_subject():
     assert dr._reply_subject("Re: Existing") == "Re: Existing"
     assert dr._reply_subject("Question") == "Re: Question"
+
+
+def test_duplicate_save_blocked_across_calls(monkeypatch):
+    gmail = Gmail()
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
+    req = dr.SaveRequest(message_id="18abcdef0123456", body="Reply", approved=True)
+    assert dr.save_draft(req, SimpleNamespace(), "user1")["saved"]
+    with pytest.raises(HTTPException) as exc:
+        dr.save_draft(req, SimpleNamespace(), "user1")
+    assert exc.value.status_code == 409
+    assert len(gmail.saved) == 1
+
+
+def test_gmail_failure_blocks_retry(monkeypatch):
+    gmail = Gmail()
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
+    def fail(*args, **kwargs):
+        raise OSError("Connection broke after write may have succeeded")
+    monkeypatch.setattr(gmail, "create", fail)
+    req = dr.SaveRequest(message_id="18abcdef0123456", body="Reply", approved=True)
+    with pytest.raises(HTTPException) as exc:
+        dr.save_draft(req, SimpleNamespace(), "user1")
+    assert exc.value.status_code == 502
+    assert dr.draft_ledger.get("user1", "thread1")["status"] == "uncertain"
+    with pytest.raises(HTTPException) as exc:
+        dr.save_draft(req, SimpleNamespace(), "user1")
+    assert exc.value.status_code == 409

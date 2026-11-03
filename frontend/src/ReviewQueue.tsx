@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, ArrowLeft, CheckCircle2, Clock3, Mail, RefreshCw, ShieldCheck, Save, Sparkles } from 'lucide-react'
-import { api, type Assessment, type Message, type MessageDetail } from './api'
+import { api, type Assessment, type DraftApproval, type GmailDraft, type Message, type MessageDetail } from './api'
 import { assessmentCoverage, getPriorityTotals, reviewQueue } from './review'
 
 export default function ReviewQueue({ messages, assessments, assessmentDate, onInbox }: {
@@ -22,7 +22,22 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   const [generating, setGenerating] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [approvals, setApprovals] = useState<DraftApproval[]>([])
+  const [gmailDrafts, setGmailDrafts] = useState<GmailDraft[]>([])
+  const [draftsLoading, setDraftsLoading] = useState(false)
+  const [draftsError, setDraftsError] = useState<string | null>(null)
+  const [draftsPartial, setDraftsPartial] = useState(false)
+  async function refreshDrafts() {
+    setDraftsLoading(true); setDraftsError(null)
+    try {
+      const [history, existing] = await Promise.all([api.draftHistory(), api.gmailDrafts()])
+      setApprovals(history.approvals); setGmailDrafts(existing.drafts); setDraftsPartial(existing.next_page_available)
+    } catch (err) { setDraftsError(err instanceof Error ? err.message : 'Unable to load draft status') }
+    finally { setDraftsLoading(false) }
+  }
+  useEffect(() => { void refreshDrafts() }, [])
   const selectedItem = queue.find(item => item.message.message_id === selected)
+  const approval = approvals.find(item => item.message_id === selected)
   useEffect(() => {
     if (!selected) { setDetail(null); setError(null); return }
     let alive = true
@@ -34,7 +49,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   }, [selected])
 
   async function generateReply() {
-    if (!selectedItem || generating) return
+    if (!selectedItem || generating || approval) return
     setGenerating(true); setError(null); setSaved(false); setReply('')
     try {
       const draft = await api.previewDraft(selectedItem.message.message_id)
@@ -43,10 +58,10 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
     finally { setGenerating(false) }
   }
   async function saveReply() {
-    if (!selectedItem || saving || !reply.trim() || saved) return
+    if (!selectedItem || saving || !reply.trim() || saved || approval) return
     if (!window.confirm('Save this reviewed reply to Gmail Drafts? This will not send the email.')) return
     setSaving(true); setError(null)
-    try { await api.saveDraft(selectedItem.message.message_id, reply); setSaved(true) }
+    try { await api.saveDraft(selectedItem.message.message_id, reply); setSaved(true); await refreshDrafts() }
     catch (err) { setError(err instanceof Error ? err.message : 'Unable to save draft') }
     finally { setSaving(false) }
   }
@@ -63,6 +78,20 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
       </div>
       <p className="review-footnote">Priorities refer only to emails in the loaded inbox. Assessments are AI recommendations, not instructions to act automatically.</p>
       <div className="review-priorities"><span className="priority high">{totals.high} high</span><span className="priority medium">{totals.medium} medium</span><span className="priority low">{totals.low} low</span></div>
+    </section>
+    <section className="panel draft-activity">
+      <div className="panel-title"><div><h2>Gmail Drafts & approvals</h2><p>Account-specific draft metadata; email bodies are not stored in the approval history</p></div>
+        <button type="button" className="outline-button" onClick={() => void refreshDrafts()} disabled={draftsLoading}><RefreshCw size={15}/>{draftsLoading ? 'Checking…' : 'Refresh drafts'}</button>
+      </div>
+      {draftsError && <p className="reader-error"><AlertCircle size={15}/>{draftsError}</p>}
+      <div className="draft-activity-summary"><strong>{gmailDrafts.length}</strong> Gmail drafts shown <span>•</span> <strong>{approvals.length}</strong> recent approvals</div>
+      {draftsPartial && <p className="review-footnote">More Gmail drafts exist beyond the 50 shown.</p>}
+      {approvals.length === 0 && <p className="review-footnote">No locally recorded draft approvals yet. Existing Gmail drafts are checked separately.</p>}
+      {approvals.slice(0, 8).map(entry => <div className="draft-activity-row" key={`${entry.thread_id}-${entry.approved_at}`}>
+        <span className={`draft-status ${entry.status}`}>{entry.status === 'uncertain' ? 'Check Gmail' : entry.status}</span>
+        <span>{new Date(entry.approved_at * 1000).toLocaleString()}</span>
+        <small>Message {entry.message_id.slice(-10)}</small>
+      </div>)}
     </section>
     <div className="review-columns">
       <section className="panel">
@@ -88,7 +117,8 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
           <div className="draft-workspace">
             <h4>AI reply draft</h4>
             <p>Generate a suggestion, review and edit it, then explicitly approve saving a Gmail draft. Nothing is sent.</p>
-            {!saved && <button type="button" className="outline-button" onClick={() => void generateReply()} disabled={generating || saving}>
+            {approval && <p className="draft-notice">{approval.status === 'saved' ? 'An approved Gmail draft was already recorded for this conversation. Check Gmail Drafts.' : 'This conversation has an in-progress or uncertain approval. Check Gmail Drafts before attempting another save; duplicates are blocked.'}</p>}
+            {!saved && !approval && <button type="button" className="outline-button" onClick={() => void generateReply()} disabled={generating || saving}>
               <Sparkles size={16}/>{generating ? 'Generating…' : reply ? 'Regenerate suggested reply' : 'Generate suggested reply'}
             </button>}
             {reply && <div className="draft-editor">
@@ -96,7 +126,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
               <label htmlFor="draft-body">Reply body — editable</label>
               <textarea id="draft-body" value={reply} maxLength={8000} rows={9} disabled={saved || saving} onChange={e => setReply(e.target.value)}/>
               <div className="draft-actions"><small>{reply.length}/8000 characters</small>
-                {saved ? <span className="draft-saved"><CheckCircle2 size={17}/> Saved to Gmail Drafts; not sent</span> :
+                {saved || approval?.status === 'saved' ? <span className="draft-saved"><CheckCircle2 size={17}/> Saved to Gmail Drafts; not sent</span> : approval ? <span>Approval already recorded</span> :
                 <button type="button" className="primary-button" onClick={() => void saveReply()} disabled={!reply.trim() || saving || generating}><Save size={16}/>{saving ? 'Saving…' : 'Approve & save to Gmail Drafts'}</button>}
               </div>
             </div>}

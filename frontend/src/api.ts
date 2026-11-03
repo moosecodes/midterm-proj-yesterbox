@@ -7,6 +7,8 @@ export type JobResult = { account: string; count: number; assessed: number; fail
 export type Job = { id: string; kind: string; status: string; created_at: string; updated_at: string; error_code: string | null; attempts: number; result?: JobResult | null }
 
 export type DraftPreview = { message_id: string; to: string; subject: string; body: string; saved: false }
+export type DraftApproval = { thread_id: string; message_id: string; status: 'pending' | 'saved' | 'uncertain'; draft_id: string | null; approved_at: number; updated_at: number }
+export type GmailDraft = { draft_id: string; thread_id: string | null; message_id: string | null }
 export type DraftSaved = { saved: true; draft_id: string; thread_id: string; sent: false }
 
 export class ApiError extends Error {
@@ -29,6 +31,8 @@ export const api = {
   message: (id: string) => request<MessageDetail>(`/api/v2/messages/${encodeURIComponent(id)}`),
   jobs: () => request<{ jobs: Job[] }>('/api/v2/jobs?limit=25&offset=0'),
   job: (id: string) => request<Job>(`/api/v2/jobs/${encodeURIComponent(id)}`),
+  draftHistory: () => request<{ approvals: DraftApproval[] }>('/api/v2/drafts/history?limit=50'),
+  gmailDrafts: () => request<{ drafts: GmailDraft[]; next_page_available: boolean }>('/api/v2/drafts?limit=50'),
   async queueAssessments(): Promise<Job> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
     return request<Job>('/api/v2/jobs/assessments', { method: 'POST', headers: { 'X-CSRF-Token': csrf_token } })

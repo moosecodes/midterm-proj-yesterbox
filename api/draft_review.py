@@ -1,4 +1,4 @@
-"""Step 10D: account-owned, explicitly approved Gmail draft creation.
+"""Step 10E: account-owned, approved Gmail drafts with durable duplicate guards.
 
 Never calls Gmail messages.send or drafts.send. Does not import the CLI global service.
 """
@@ -17,12 +17,12 @@ from googleapiclient.errors import HttpError
 from api.tenant import current_user, user_gmail_service
 from api.web_auth import require_csrf
 from api.message_detail import _body_text
+from api import draft_ledger
 
 router = APIRouter(prefix="/api/v2", tags=["draft-review"])
 _ID = re.compile(r"^[a-fA-F0-9]{8,32}$")
-# Protects against duplicate clicks within this process. Gmail checks below protect
-# against drafts created outside the application. Multi-process creation remains a
-# risk; see STEP10D.md before deploying across multiple API instances.
+# Same-process lock reduces redundant Gmail reads; persistent ledger provides the
+# cross-process reservation. All API instances must use the same ledger DB.
 _locks_guard = threading.Lock()
 _locks = {}
 _preview_guard = threading.Lock()
@@ -122,6 +122,8 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
     _throttle_preview(user_id)
     service = user_gmail_service(user_id)
     context = _reply_context(service, payload.message_id)
+    if draft_ledger.get(user_id, context["thread_id"]):
+        raise HTTPException(409, "A draft approval already exists for this conversation")
     _no_draft_in_thread(service, context["thread_id"])
     # Do not import the legacy CLI Gmail singleton. Only the AI helper is used.
     try:
@@ -160,7 +162,12 @@ def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(cu
         lock = _locks.setdefault(lock_id, threading.Lock())
     with lock:
         context = _reply_context(service, payload.message_id)
+        if draft_ledger.get(user_id, context["thread_id"]):
+            raise HTTPException(409, "A draft approval already exists for this conversation; check Gmail Drafts")
         _no_draft_in_thread(service, context["thread_id"])
+        operation = draft_ledger.reserve(user_id, context["thread_id"], payload.message_id)
+        if operation is None:
+            raise HTTPException(409, "A draft approval already exists for this conversation; check Gmail Drafts")
         email = EmailMessage()
         email["From"] = context["account"]
         email["To"] = context["to"]
@@ -170,10 +177,42 @@ def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(cu
         email["References"] = f"{ref} {context['rfc_id']}".strip() if ref and "\n" not in ref and "\r" not in ref else context["rfc_id"]
         email.set_content(payload.body.strip())
         raw = base64.urlsafe_b64encode(email.as_bytes()).decode("ascii")
-        draft = _gmail(service, service.users().drafts().create(userId="me", body={
-            "message": {"raw": raw, "threadId": context["thread_id"]}
-        }))
-    return {"saved": True, "draft_id": draft.get("id"), "thread_id": context["thread_id"], "sent": False}
+        try:
+            draft = _gmail(service, service.users().drafts().create(userId="me", body={
+                "message": {"raw": raw, "threadId": context["thread_id"]}
+            }))
+            draft_id = draft.get("id")
+            if not draft_id:
+                raise HTTPException(502, "Gmail did not confirm draft creation; check Gmail Drafts")
+            draft_ledger.mark_saved(user_id, context["thread_id"], operation, draft_id)
+        except Exception as exc:
+            # Gmail may have saved the draft even if the response was interrupted.
+            # Preserve reservation instead of risking a duplicate on retry.
+            draft_ledger.mark_uncertain(user_id, context["thread_id"], operation)
+            raise HTTPException(502, "Draft outcome uncertain; check Gmail Drafts before taking further action") from exc
+    return {"saved": True, "draft_id": draft_id, "thread_id": context["thread_id"], "sent": False}
+
+
+@router.get("/drafts")
+def list_gmail_drafts(limit: int = 25, user_id: str = Depends(current_user)):
+    """Read-only, account-owned Gmail drafts (no message bodies)."""
+    if not 1 <= limit <= 50:
+        raise HTTPException(422, "Invalid limit")
+    service = user_gmail_service(user_id)
+    page = _gmail(service, service.users().drafts().list(userId="me", maxResults=limit))
+    items = []
+    for draft in page.get("drafts", []):
+        entry = draft.get("message") or {}
+        items.append({"draft_id": draft.get("id"), "thread_id": entry.get("threadId"),
+                      "message_id": entry.get("id")})
+    return {"drafts": items, "next_page_available": bool(page.get("nextPageToken"))}
+
+
+@router.get("/drafts/history")
+def draft_approval_history(limit: int = 25, user_id: str = Depends(current_user)):
+    if not 1 <= limit <= 50:
+        raise HTTPException(422, "Invalid limit")
+    return {"approvals": draft_ledger.recent(user_id, limit)}
 
 
 def install_draft_review(app):
