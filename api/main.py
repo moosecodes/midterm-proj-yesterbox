@@ -203,3 +203,6 @@ if os.getenv("YESTERBOX_MULTIUSER") == "1":
 
     from api.draft_review import install_draft_review
     install_draft_review(app)
+
+    from api.metrics import install_metrics
+    install_metrics(app)

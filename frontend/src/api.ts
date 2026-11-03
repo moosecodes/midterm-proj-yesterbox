@@ -11,6 +11,17 @@ export type DraftApproval = { thread_id: string; message_id: string; status: 'pe
 export type GmailDraft = { draft_id: string; thread_id: string | null; message_id: string | null }
 export type DraftSaved = { saved: true; draft_id: string; thread_id: string; sent: false }
 
+export type OperationalMetrics = {
+  sample_size: number; sample_limit: number; sample_truncated: boolean;
+  status_counts: { queued: number; running: number; completed: number; failed: number };
+  terminal_jobs: number; failure_rate: number | null;
+  last_24h_jobs: number; last_24h_failed: number; retrying_or_retried: number;
+  total_assessed_messages: number; total_failed_messages: number;
+  end_to_end_seconds: { p50: number | null; p95: number | null; count: number };
+  safe_error_codes: Record<string, number>;
+  token_usage: { status: string; prompt_tokens: number | null; completion_tokens: number | null; estimated_usd: number | null };
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
@@ -27,6 +38,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   me: () => request<Session>('/auth/me'),
+  metrics: () => request<OperationalMetrics>('/api/v2/metrics'),
   inbox: () => request<Inbox>('/api/v2/inbox'),
   message: (id: string) => request<MessageDetail>(`/api/v2/messages/${encodeURIComponent(id)}`),
   jobs: () => request<{ jobs: Job[] }>('/api/v2/jobs?limit=25&offset=0'),
