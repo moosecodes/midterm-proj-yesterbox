@@ -109,7 +109,10 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     sid, csrf = session_store.issue(user_id)
     request.session["sid"] = sid
     request.session["csrf"] = csrf
-    return RedirectResponse("/docs", status_code=303)
+    return RedirectResponse(
+        url="http://127.0.0.1:5173/",
+        status_code=303,
+    )
 
 
 @router.get("/me")

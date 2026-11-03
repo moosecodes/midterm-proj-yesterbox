@@ -191,5 +191,10 @@ if os.getenv("YESTERBOX_MULTIUSER") == "1":
     from api.web_auth import install_web_auth
     if not install_web_auth(app):
         raise RuntimeError("Session secret required for multi-user mode")
+
     from api.tenant import install_tenant_api
     install_tenant_api(app)
+
+    # Step 10B: Authenticated, read-only Gmail message details
+    from api.message_detail import install_message_detail
+    install_message_detail(app)

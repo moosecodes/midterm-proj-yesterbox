@@ -1,0 +1,37 @@
+export type Session = { authenticated: boolean; user_id: string }
+export type Message = { message_id: string; date_received: string; sender: string; subject: string }
+export type MessageDetail = { message_id: string; sender: string; recipient: string; subject: string; date: string; body_text: string; truncated: boolean; has_attachments: boolean }
+export type Inbox = { account: string; count: number; messages: Message[] }
+export type Assessment = { message_id: string; category: string; priority: string; needs_reply: boolean; summary: string; recommended_action: string; deadline: string | null }
+export type JobResult = { account: string; count: number; assessed: number; failed: number; assessments: Assessment[]; errors: unknown[] }
+export type Job = { id: string; kind: string; status: string; created_at: string; updated_at: string; error_code: string | null; attempts: number; result?: JobResult | null }
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, { ...init, credentials: 'same-origin', headers: { Accept: 'application/json', ...init.headers } })
+  if (!response.ok) {
+    let message = `${response.status} ${response.statusText}`
+    try { const data = await response.json() as { detail?: string }; if (typeof data.detail === 'string') message = data.detail } catch { /* preserve status */ }
+    throw new ApiError(response.status, message)
+  }
+  return response.json() as Promise<T>
+}
+
+export const api = {
+  me: () => request<Session>('/auth/me'),
+  inbox: () => request<Inbox>('/api/v2/inbox'),
+  message: (id: string) => request<MessageDetail>(`/api/v2/messages/${encodeURIComponent(id)}`),
+  jobs: () => request<{ jobs: Job[] }>('/api/v2/jobs?limit=25&offset=0'),
+  job: (id: string) => request<Job>(`/api/v2/jobs/${encodeURIComponent(id)}`),
+  async queueAssessments(): Promise<Job> {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    return request<Job>('/api/v2/jobs/assessments', { method: 'POST', headers: { 'X-CSRF-Token': csrf_token } })
+  },
+  async logout(): Promise<void> {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    await request('/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': csrf_token } })
+  },
+}
