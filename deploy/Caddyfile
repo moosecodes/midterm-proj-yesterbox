@@ -1,13 +1,22 @@
-# Use a real public domain with DNS pointing to the host and ports 80/443 reachable.
-# Caddy requests ACME certificates automatically when configured correctly.
+# HTTPS certificate management requires valid DNS and public 80/443 reachability.
 {$YESTERBOX_DOMAIN} {
     encode zstd gzip
-    # Access logs intentionally omitted because OAuth callback URLs contain auth codes.
+    # Avoid recording OAuth authorization codes in access logs.
     header {
         Strict-Transport-Security "max-age=31536000"
         X-Content-Type-Options "nosniff"
         Referrer-Policy "no-referrer"
         -Server
     }
-    reverse_proxy api:8000
+
+    @backend path /api/* /auth/* /health /ready
+    handle @backend {
+        reverse_proxy api:8000
+    }
+
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
 }

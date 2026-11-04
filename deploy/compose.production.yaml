@@ -1,8 +1,10 @@
-# Deployment template; requires a domain, HTTPS ingress, secret management and review.
-# Run with: docker compose --env-file .env.production.local -f deploy/compose.production.yaml ...
+# Step 11D.1 candidate configuration: NOT launch-approved until manual verification.
+# Usage: docker compose --env-file .env.production.local -f deploy/compose.production.yaml config --quiet
 services:
   edge:
-    image: caddy:2
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.edge
     restart: unless-stopped
     ports:
       - '80:80'
@@ -16,7 +18,9 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    networks: [frontend]
+    networks:
+      frontend:
+        ipv4_address: 172.30.77.10
 
   api:
     build:
@@ -28,6 +32,8 @@ services:
       YESTERBOX_ENV: production
       YESTERBOX_MULTIUSER: '1'
       YESTERBOX_COOKIE_SECURE: '1'
+      YESTERBOX_GOOGLE_WEB_CLIENT_FILE: /app/credentials-web.json
+      YESTERBOX_FRONTEND_URL: https://${YESTERBOX_DOMAIN:?Set YESTERBOX_DOMAIN}/
       YESTERBOX_JOBS_DB: /app/.yesterbox_cache/api_jobs.sqlite3
       YESTERBOX_ACCOUNTS_DB: /app/.yesterbox_cache/accounts.sqlite3
       YESTERBOX_WORKER_STATE_DB: /app/.yesterbox_cache/worker_state.sqlite3
@@ -35,16 +41,18 @@ services:
       - yesterbox-data:/app/.yesterbox_cache
       - ${YESTERBOX_WEB_CREDENTIALS_FILE:?Set YESTERBOX_WEB_CREDENTIALS_FILE}:/app/credentials-web.json:ro
     expose: ['8000']
-    command: ["sh", "-c", "python -m api.preflight && exec python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --no-access-log --proxy-headers --forwarded-allow-ips '*' "]
-    # '*' only acceptable because API is unexposed and only reachable on a private Compose network.
-    # For stricter threat models replace '*' with the explicit trusted reverse-proxy IP/range.
+    # Only Caddy's fixed IP on the private frontend network is trusted for X-Forwarded-*.
+    # Change BOTH this IP and edge.ipv4_address together if the subnet conflicts.
+    command: ["sh", "-c", "python -m api.preflight && exec python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --no-access-log --proxy-headers --forwarded-allow-ips 172.30.77.10"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 30s
-    networks: [frontend, backend]
+    networks:
+      - frontend
+      - backend
 
   worker:
     build:
@@ -59,7 +67,10 @@ services:
     networks: [backend]
 
 networks:
-  frontend: {}
+  frontend:
+    ipam:
+      config:
+        - subnet: 172.30.77.0/24
   backend:
     internal: true
 

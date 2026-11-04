@@ -109,8 +109,13 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     sid, csrf = session_store.issue(user_id)
     request.session["sid"] = sid
     request.session["csrf"] = csrf
+    frontend_url = os.getenv(
+        "YESTERBOX_FRONTEND_URL",
+        "http://127.0.0.1:5173/",
+    )
+
     return RedirectResponse(
-        url="http://127.0.0.1:5173/",
+        url=frontend_url,
         status_code=303,
     )
 
