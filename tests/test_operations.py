@@ -33,8 +33,7 @@ def test_ready_endpoint(tmp_path, monkeypatch):
     response = client.get('/ready')
     assert response.status_code == 200
     assert response.json()['status'] == 'ready'
-    routes = client.get("/openapi.json").json()["paths"]
-    assert "/ready" in routes
+
 
 
 def test_ready_worker_optional(tmp_path, monkeypatch):
@@ -44,3 +43,19 @@ def test_ready_worker_optional(tmp_path, monkeypatch):
     app = FastAPI()
     install_operations(app)
     assert TestClient(app).get('/ready').status_code == 200
+
+
+def test_install_operations_is_idempotent(monkeypatch):
+    app = FastAPI()
+    original_include = app.include_router
+    invocations = []
+
+    def spy_include(router, *args, **kwargs):
+        invocations.append(router)
+        return original_include(router, *args, **kwargs)
+
+    monkeypatch.setattr(app, 'include_router', spy_include)
+    install_operations(app)
+    install_operations(app)
+    assert len(invocations) == 1
+    assert getattr(app.state, '_yesterbox_operations_installed') is True

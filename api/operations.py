@@ -61,5 +61,8 @@ def ready():
     return result
 
 def install_operations(app):
-    if not any(getattr(r, 'path', None) == '/ready' for r in app.routes):
-        app.include_router(router)
+    """Register operational endpoints once per application instance."""
+    if getattr(app.state, '_yesterbox_operations_installed', False):
+        return
+    app.include_router(router)
+    app.state._yesterbox_operations_installed = True

@@ -1,0 +1,6 @@
+# CI top-level dependencies. Generated lockfile must be committed alongside this input.
+-r requirements.txt
+-r requirements-api.txt
+-r requirements-auth.txt
+-r requirements-web-auth.txt
+ruff==0.13.3
