@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/inboxview.tsx","./src/metricsview.tsx","./src/reviewqueue.tsx","./src/api.ts","./src/main.tsx","./src/review.ts"],"version":"5.7.3"}
+{"root":["./src/app.tsx","./src/inboxview.tsx","./src/metricsview.tsx","./src/reviewqueue.tsx","./src/api.ts","./src/draftsafety.ts","./src/main.tsx","./src/review.ts"],"version":"5.7.3"}

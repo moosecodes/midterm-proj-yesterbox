@@ -1,0 +1,139 @@
+import React from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { Assessment, Message } from '../src/api'
+
+const mocks = vi.hoisted(() => ({
+  message: vi.fn(),
+  draftHistory: vi.fn(),
+  gmailDrafts: vi.fn(),
+  previewDraft: vi.fn(),
+  saveDraft: vi.fn(),
+}))
+vi.mock('../src/api', () => ({ api: mocks }))
+
+import ReviewQueue from '../src/ReviewQueue'
+
+const messages: Message[] = [
+  { message_id: 'email-a', subject: 'Approval request A', sender: 'alex@example.test', date_received: '2026-11-03' },
+  { message_id: 'email-b', subject: 'Approval request B', sender: 'bob@example.test', date_received: '2026-11-03' },
+]
+const assessments: Assessment[] = messages.map((message) => ({
+  message_id: message.message_id,
+  priority: 'High',
+  needs_reply: true,
+  summary: `Please reply to ${message.message_id}`,
+  recommended_action: 'Reply with a decision',
+  category: 'Action required',
+  deadline: null,
+}))
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+const draft = (message_id: string, body = `Response for ${message_id}`) => ({
+  message_id, body, to: 'recipient@example.test', subject: 'Re: Request', saved: false as const,
+})
+function mount() {
+  const onInbox = vi.fn()
+  render(<ReviewQueue messages={messages} assessments={assessments} assessmentDate="2026-11-03T12:00:00Z" onInbox={onInbox} />)
+  return { onInbox }
+}
+function selectEmail(subject: string) {
+  // The list row contains the subject; the detail heading is a distinct h3.
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(subject) }))
+}
+function generate() {
+  fireEvent.click(screen.getByRole('button', { name: /Generate suggested reply|Regenerate suggested reply/ }))
+}
+
+beforeEach(() => {
+  mocks.message.mockImplementation(async (id: string) => ({
+    message_id: id, subject: `Original ${id}`, sender: 'sender@example.test', recipient: 'me@example.test',
+    date: '2026-11-03', body_text: `Original body of ${id}`, truncated: false, has_attachments: false,
+  }))
+  mocks.draftHistory.mockResolvedValue({ approvals: [] })
+  mocks.gmailDrafts.mockResolvedValue({ drafts: [], next_page_available: false })
+  mocks.previewDraft.mockImplementation(async (id: string) => draft(id))
+  mocks.saveDraft.mockResolvedValue({ saved: true, draft_id: 'draft-1', thread_id: 'thread-1', sent: false })
+  vi.stubGlobal('confirm', vi.fn(() => true))
+})
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
+
+describe('ReviewQueue integration — draft safety', () => {
+  it('discards Email A preview after selecting Email B, then allows Email B generation', async () => {
+    const pendingA = deferred<ReturnType<typeof draft>>()
+    mocks.previewDraft.mockImplementation((id: string) => id === 'email-a' ? pendingA.promise : Promise.resolve(draft(id)))
+    mount()
+    selectEmail('Approval request A')
+    generate()
+    expect(mocks.previewDraft).toHaveBeenCalledWith('email-a')
+    selectEmail('Approval request B')
+    pendingA.resolve(draft('email-a', 'SECRET A REPLY'))
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Approval request B' })).toBeTruthy())
+    expect(screen.queryByDisplayValue('SECRET A REPLY')).toBeNull()
+    generate()
+    await waitFor(() => expect(screen.getByDisplayValue('Response for email-b')).toBeTruthy())
+    expect(screen.queryByDisplayValue('SECRET A REPLY')).toBeNull()
+    expect(mocks.previewDraft).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows an error on failed generation and permits retry', async () => {
+    mocks.previewDraft.mockRejectedValueOnce(new Error('Temporary AI failure'))
+    mount()
+    selectEmail('Approval request A')
+    generate()
+    expect(await screen.findByText('Temporary AI failure')).toBeTruthy()
+    generate()
+    await waitFor(() => expect(screen.getByDisplayValue('Response for email-a')).toBeTruthy())
+    expect(mocks.previewDraft).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects a backend preview linked to a different email', async () => {
+    mocks.previewDraft.mockResolvedValue(draft('email-b', 'WRONG EMAIL CONTENT'))
+    mount()
+    selectEmail('Approval request A')
+    generate()
+    expect(await screen.findByText('Draft response does not match the selected email')).toBeTruthy()
+    expect(screen.queryByDisplayValue('WRONG EMAIL CONTENT')).toBeNull()
+    expect(mocks.saveDraft).not.toHaveBeenCalled()
+  })
+
+  it('requires explicit confirmation before saving an unsent Gmail draft', async () => {
+    const confirmation = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirmation)
+    mount()
+    selectEmail('Approval request A')
+    generate()
+    const editor = await screen.findByRole('textbox', { name: /Reply body/ })
+    fireEvent.change(editor, { target: { value: 'Reviewed and edited reply' } })
+    fireEvent.click(screen.getByRole('button', { name: /Approve & save to Gmail Drafts/ }))
+    expect(confirmation).toHaveBeenCalledOnce()
+    expect(mocks.saveDraft).not.toHaveBeenCalled()
+    confirmation.mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: /Approve & save to Gmail Drafts/ }))
+    await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalledWith('email-a', 'Reviewed and edited reply'))
+    expect(await screen.findByText(/Saved to Gmail Drafts; not sent/)).toBeTruthy()
+  })
+
+  it('pins selection and prevents duplicate saves while a Gmail save is pending', async () => {
+    const pendingSave = deferred<{ saved: true; draft_id: string; thread_id: string; sent: false }>()
+    mocks.saveDraft.mockReturnValue(pendingSave.promise)
+    const { onInbox } = mount()
+    selectEmail('Approval request A')
+    generate()
+    await screen.findByRole('textbox', { name: /Reply body/ })
+    fireEvent.click(screen.getByRole('button', { name: /Approve & save to Gmail Drafts/ }))
+    expect(mocks.saveDraft).toHaveBeenCalledOnce()
+    const queueSection = screen.getByRole('heading', { name: 'Reply review queue' }).closest('section')!
+    expect(within(queueSection).getByRole('button', { name: /Approval request B/ }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /Open in Inbox/ }))
+    expect(onInbox).not.toHaveBeenCalled()
+    pendingSave.resolve({ saved: true, draft_id: 'draft-1', thread_id: 'thread-1', sent: false })
+    expect(await screen.findByText(/Saved to Gmail Drafts; not sent/)).toBeTruthy()
+    expect(mocks.saveDraft).toHaveBeenCalledOnce()
+  })
+})
