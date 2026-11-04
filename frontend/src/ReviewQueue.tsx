@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ArrowLeft, CheckCircle2, Clock3, Mail, RefreshCw, ShieldCheck, Save, Sparkles } from 'lucide-react'
 import { api, type Assessment, type DraftApproval, type GmailDraft, type Message, type MessageDetail } from './api'
 import { assessmentCoverage, getPriorityTotals, reviewQueue } from './review'
+import { createDraftSafety } from './draftSafety'
 
 export default function ReviewQueue({ messages, assessments, assessmentDate, onInbox }: {
   messages: Message[]
@@ -14,13 +15,9 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   const totals = useMemo(() => getPriorityTotals(messages, assessments), [messages, assessments])
   const [selected, setSelected] = useState<string | null>(null)
   // Selection and preview generation IDs guard against out-of-order promises.
-  const selectedRef = useRef<string | null>(null)
-  const previewRequestRef = useRef(0)
-  const savePendingRef = useRef(false)
+  const draftSafetyRef = useRef(createDraftSafety())
   function chooseMessage(messageId: string | null) {
-    if (savePendingRef.current) return // Do not change draft context during a Gmail write.
-    selectedRef.current = messageId
-    previewRequestRef.current += 1
+    if (!draftSafetyRef.current.select(messageId)) return // Pin context during Gmail write.
     setGenerating(false)
     setSelected(messageId)
   }
@@ -65,35 +62,38 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   async function generateReply() {
     if (!selectedItem || generating || saving || approval) return
     const messageId = selectedItem.message.message_id
-    const requestId = ++previewRequestRef.current
+    const requestId = draftSafetyRef.current.beginPreview(messageId)
+    if (requestId === null) return
     setGenerating(true); setError(null); setSaved(false); setReply('')
     try {
       const draft = await api.previewDraft(messageId)
-      if (selectedRef.current !== messageId || previewRequestRef.current !== requestId) return
+      if (!draftSafetyRef.current.isCurrentPreview(messageId, requestId)) return
+      if (!draftSafetyRef.current.acceptsPreview(messageId, requestId, draft.message_id))
+        throw new Error('Draft response does not match the selected email')
       setReply(draft.body); setDraftTo(draft.to); setDraftSubject(draft.subject)
     } catch (err) {
-      if (selectedRef.current === messageId && previewRequestRef.current === requestId)
+      if (draftSafetyRef.current.isCurrentPreview(messageId, requestId))
         setError(err instanceof Error ? err.message : 'Unable to generate reply')
     } finally {
-      if (previewRequestRef.current === requestId) setGenerating(false)
+      if (draftSafetyRef.current.finishPreview(messageId, requestId)) setGenerating(false)
     }
   }
   async function saveReply() {
-    if (!selectedItem || saving || savePendingRef.current || generating || !reply.trim() || saved || approval) return
+    if (!selectedItem || saving || generating || !reply.trim() || saved || approval) return
     const messageId = selectedItem.message.message_id
-    if (selectedRef.current !== messageId) return
+    if (!draftSafetyRef.current.isSelected(messageId)) return
     if (!window.confirm('Save this reviewed reply to Gmail Drafts? This will not send the email.')) return
     // Guard in the same tick against double-clicks, and pin the target message.
-    savePendingRef.current = true
+    if (!draftSafetyRef.current.beginSave(messageId)) return
     setSaving(true); setError(null)
     try {
       await api.saveDraft(messageId, reply)
-      if (selectedRef.current === messageId) setSaved(true)
+      if (draftSafetyRef.current.isSelected(messageId)) setSaved(true)
       await refreshDrafts()
     } catch (err) {
-      if (selectedRef.current === messageId) setError(err instanceof Error ? err.message : 'Unable to save draft')
+      if (draftSafetyRef.current.isSelected(messageId)) setError(err instanceof Error ? err.message : 'Unable to save draft')
     } finally {
-      savePendingRef.current = false
+      draftSafetyRef.current.finishSave(messageId)
       setSaving(false)
     }
   }
@@ -163,7 +163,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
               </div>
             </div>}
           </div>
-          <button className="outline-button" onClick={() => onInbox(selectedItem.message.message_id)}>Open in Inbox</button>
+          <button className="outline-button" onClick={() => { if (!draftSafetyRef.current.isSaving()) onInbox(selectedItem.message.message_id) }} disabled={saving}>Open in Inbox</button>
           <p className="review-footnote">Drafts are created only after your approval. Yesterbox never sends mail.</p>
         </div>}
       </section>

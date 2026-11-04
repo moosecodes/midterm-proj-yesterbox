@@ -67,7 +67,14 @@ def test_cache_version_changed_after_prompt_revision():
 
 
 def test_review_queue_has_stale_response_guards():
-    frontend = (ROOT / 'frontend/src/ReviewQueue.tsx').read_text()
-    assert 'previewRequestRef.current !== requestId' in frontend
-    assert 'selectedRef.current !== messageId' in frontend
-    assert 'savePendingRef.current' in frontend
+    frontend = (ROOT / "frontend/src/ReviewQueue.tsx").read_text()
+    safety = (ROOT / "frontend/src/draftSafety.ts").read_text()
+
+    # ReviewQueue must validate asynchronous preview context.
+    assert "draftSafetyRef.current.isCurrentPreview(messageId, requestId)" in frontend
+    assert "draftSafetyRef.current.acceptsPreview(messageId, requestId, draft.message_id)" in frontend
+
+    # Safety module must reject responses for another email.
+    assert "selected === messageId" in safety
+    assert "previewRevision === revision" in safety
+    assert "responseMessageId === messageId" in safety
