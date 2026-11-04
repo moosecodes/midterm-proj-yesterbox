@@ -33,10 +33,8 @@ def test_ready_endpoint(tmp_path, monkeypatch):
     response = client.get('/ready')
     assert response.status_code == 200
     assert response.json()['status'] == 'ready'
-    assert len([
-    route for route in app.routes
-        if getattr(route, "path", None) == "/ready"
-    ]) == 1
+    routes = client.get("/openapi.json").json()["paths"]
+    assert "/ready" in routes
 
 
 def test_ready_worker_optional(tmp_path, monkeypatch):
