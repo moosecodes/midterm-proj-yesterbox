@@ -82,16 +82,16 @@ def assess_inbox(df, mailbox_email=None):
             if cached is not None:
                 assessments[message_id] = cached
                 hits += 1
-                print(f"[{i}/{total}] [cached] {str(row['subject'])[:75]}", flush=True)
+                print(f"[{i}/{total}] [cached] (subject withheld)", flush=True)
                 continue
 
             misses += 1
-            print(f"[{i}/{total}] [OpenAI] {str(row['subject'])[:75]}", flush=True)
+            print(f"[{i}/{total}] [OpenAI] (subject withheld)", flush=True)
             try:
                 assessments[message_id] = assess_email(row)
             except Exception as exc:
                 # Continue; a failed assessment is never considered approval.
-                print(f"  Assessment failed ({type(exc).__name__}): {exc}")
+                print(f"  Assessment failed ({type(exc).__name__}); details withheld.")
                 continue
 
             if cache is not None:
@@ -377,7 +377,7 @@ def show_ai_reply_evaluation(candidate, reply, *, evaluator=None, evaluation_pri
         )
         evaluation_printer(result, standalone=False)
     except Exception as exc:
-        print(f"\nWARNING: AI evaluation unavailable ({type(exc).__name__}: {exc}).")
+        print(f"\nWARNING: AI evaluation unavailable ({type(exc).__name__}); details withheld.")
         print("Review the original email and proposed reply manually.")
         return False
     return True
@@ -482,7 +482,7 @@ def main():
             print("Nothing created or sent.")
             return
         except Exception as exc:
-            print(f"Gmail lookup failed ({type(exc).__name__}): {exc}")
+            print(f"Gmail lookup failed ({type(exc).__name__}); details withheld.")
             print("Nothing created or sent.")
             return
         print(f"Reply to: {candidate['reply_to']}")
@@ -496,7 +496,7 @@ def main():
         try:
             reply = generate_reply(candidate)
         except Exception as exc:
-            print(f"AI reply generation failed ({type(exc).__name__}): {exc}")
+            print(f"AI reply generation failed ({type(exc).__name__}); details withheld.")
             reply = None
         ai_available = bool(reply and reply.strip().upper() != "NO_REPLY")
         if ai_available:

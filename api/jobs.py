@@ -25,7 +25,21 @@ def _iso(dt):
 def _db():
     path = Path(os.environ.get('YESTERBOX_JOBS_DB', str(DEFAULT_PATH)))
     path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path, timeout=20)
+    if path.is_symlink():
+        raise RuntimeError('Refusing symlink jobs database')
+    # New DB, WAL, and journal files should be private to the service user.
+    # SQLite may open an existing file; restrict that file before connecting.
+    if os.name == 'posix':
+        if path.exists():
+            path.chmod(0o600)
+        previous_umask = os.umask(0o077)
+        try:
+            con = sqlite3.connect(path, timeout=20)
+        finally:
+            os.umask(previous_umask)
+        path.chmod(0o600)
+    else:
+        con = sqlite3.connect(path, timeout=20)
     con.row_factory = sqlite3.Row
     con.execute('PRAGMA busy_timeout=20000')
     con.execute('''CREATE TABLE IF NOT EXISTS jobs (

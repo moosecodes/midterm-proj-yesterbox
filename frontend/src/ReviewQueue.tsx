@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, ArrowLeft, CheckCircle2, Clock3, Mail, RefreshCw, ShieldCheck, Save, Sparkles } from 'lucide-react'
 import { api, type Assessment, type DraftApproval, type GmailDraft, type Message, type MessageDetail } from './api'
 import { assessmentCoverage, getPriorityTotals, reviewQueue } from './review'
@@ -13,6 +13,17 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   const coverage = useMemo(() => assessmentCoverage(messages, assessments), [messages, assessments])
   const totals = useMemo(() => getPriorityTotals(messages, assessments), [messages, assessments])
   const [selected, setSelected] = useState<string | null>(null)
+  // Selection and preview generation IDs guard against out-of-order promises.
+  const selectedRef = useRef<string | null>(null)
+  const previewRequestRef = useRef(0)
+  const savePendingRef = useRef(false)
+  function chooseMessage(messageId: string | null) {
+    if (savePendingRef.current) return // Do not change draft context during a Gmail write.
+    selectedRef.current = messageId
+    previewRequestRef.current += 1
+    setGenerating(false)
+    setSelected(messageId)
+  }
   const [detail, setDetail] = useState<MessageDetail | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -39,7 +50,10 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   const selectedItem = queue.find(item => item.message.message_id === selected)
   const approval = approvals.find(item => item.message_id === selected)
   useEffect(() => {
-    if (!selected) { setDetail(null); setError(null); return }
+    if (selected && !queue.some(item => item.message.message_id === selected)) chooseMessage(null)
+  }, [queue, selected])
+  useEffect(() => {
+    if (!selected) { setDetail(null); setError(null); setReply(''); return }
     let alive = true
     setLoading(true); setDetail(null); setError(null); setReply(''); setDraftTo(''); setDraftSubject(''); setSaved(false)
     api.message(selected).then(value => { if (alive) setDetail(value) }).catch(err => {
@@ -49,21 +63,39 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   }, [selected])
 
   async function generateReply() {
-    if (!selectedItem || generating || approval) return
+    if (!selectedItem || generating || saving || approval) return
+    const messageId = selectedItem.message.message_id
+    const requestId = ++previewRequestRef.current
     setGenerating(true); setError(null); setSaved(false); setReply('')
     try {
-      const draft = await api.previewDraft(selectedItem.message.message_id)
+      const draft = await api.previewDraft(messageId)
+      if (selectedRef.current !== messageId || previewRequestRef.current !== requestId) return
       setReply(draft.body); setDraftTo(draft.to); setDraftSubject(draft.subject)
-    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to generate reply') }
-    finally { setGenerating(false) }
+    } catch (err) {
+      if (selectedRef.current === messageId && previewRequestRef.current === requestId)
+        setError(err instanceof Error ? err.message : 'Unable to generate reply')
+    } finally {
+      if (previewRequestRef.current === requestId) setGenerating(false)
+    }
   }
   async function saveReply() {
-    if (!selectedItem || saving || !reply.trim() || saved || approval) return
+    if (!selectedItem || saving || savePendingRef.current || generating || !reply.trim() || saved || approval) return
+    const messageId = selectedItem.message.message_id
+    if (selectedRef.current !== messageId) return
     if (!window.confirm('Save this reviewed reply to Gmail Drafts? This will not send the email.')) return
+    // Guard in the same tick against double-clicks, and pin the target message.
+    savePendingRef.current = true
     setSaving(true); setError(null)
-    try { await api.saveDraft(selectedItem.message.message_id, reply); setSaved(true); await refreshDrafts() }
-    catch (err) { setError(err instanceof Error ? err.message : 'Unable to save draft') }
-    finally { setSaving(false) }
+    try {
+      await api.saveDraft(messageId, reply)
+      if (selectedRef.current === messageId) setSaved(true)
+      await refreshDrafts()
+    } catch (err) {
+      if (selectedRef.current === messageId) setError(err instanceof Error ? err.message : 'Unable to save draft')
+    } finally {
+      savePendingRef.current = false
+      setSaving(false)
+    }
   }
   return <div className="review-workspace">
     <section className="panel review-overview">
@@ -98,7 +130,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
         <div className="panel-title"><div><h2>Reply review queue</h2><p>Only messages flagged as needing an email reply</p></div><Mail size={18}/></div>
         {!assessmentDate && <p className="empty">Run an AI assessment first. No reply decisions have been made.</p>}
         {assessmentDate && !queue.length && <div className="review-empty"><CheckCircle2 size={28}/><strong>No replies recommended</strong><span>You can still review any message manually from Inbox.</span></div>}
-        {queue.map(item => <button className={`review-row ${selected === item.message.message_id ? 'chosen' : ''}`} key={item.message.message_id} onClick={() => setSelected(item.message.message_id)}>
+        {queue.map(item => <button className={`review-row ${selected === item.message.message_id ? 'chosen' : ''}`} key={item.message.message_id} onClick={() => chooseMessage(item.message.message_id)} disabled={saving}>
           <div className="review-row-top"><span className={`priority ${item.assessment.priority.toLowerCase()}`}>{item.assessment.priority}</span><small>{item.message.date_received}</small></div>
           <strong>{item.message.subject || '(No subject)'}</strong><span>{item.message.sender}</span><p>{item.assessment.summary}</p>
         </button>)}
@@ -107,7 +139,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
         <div className="panel-title"><div><h2>Review decision</h2><p>No email is drafted or sent automatically</p></div><ShieldCheck size={18}/></div>
         {!selectedItem && <div className="inbox-placeholder"><Clock3 size={28}/><strong>Select a recommended reply</strong><span>Review the AI recommendation, then open the email in Inbox to decide what to do.</span></div>}
         {selectedItem && <div className="review-detail">
-          <button className="review-back" onClick={() => setSelected(null)}><ArrowLeft size={15}/> Back to queue</button>
+          <button className="review-back" onClick={() => chooseMessage(null)} disabled={saving}><ArrowLeft size={15}/> Back to queue</button>
           <h3>{selectedItem.message.subject}</h3>
           <span className={`priority ${selectedItem.assessment.priority.toLowerCase()}`}>{selectedItem.assessment.priority} priority</span>
           <dl><dt>AI summary</dt><dd>{selectedItem.assessment.summary}</dd><dt>Recommended action</dt><dd>{selectedItem.assessment.recommended_action}</dd><dt>Category</dt><dd>{selectedItem.assessment.category}</dd><dt>Deadline</dt><dd>{selectedItem.assessment.deadline || 'None detected'}</dd></dl>

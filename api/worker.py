@@ -88,10 +88,9 @@ def run_once(processor=None, *, heartbeat_interval=HEARTBEAT_SECONDS, owner_mode
                 result = processor() if processor else execute_assessment_job(user_id)
         except Exception as exc:
             logger.error(
-                "Assessment job %s failed: %s: %s",
+                "Assessment job %s failed (%s)",
                 ident,
                 type(exc).__name__,
-                str(exc),
             )
             if not lost.is_set():
                 try:
