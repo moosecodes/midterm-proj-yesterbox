@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import os
+import re
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
@@ -61,6 +62,22 @@ def _usage_field(usage, key):
     return usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
 
 
+def _matches_priced_model(configured, reported):
+    """Accept a dated snapshot only for the explicitly priced model alias.
+
+    Do not use loose startswith matching: a different model family may have
+    a different rate even when its name starts with the same text.
+    """
+    if not configured or not reported:
+        return False
+    if configured == reported:
+        return True
+    # Only this known alias has a validated versioned provider naming pattern.
+    if configured == 'gpt-4o-mini':
+        return re.fullmatch(r'gpt-4o-mini-\d{4}-\d{2}-\d{2}', reported) is not None
+    return False
+
+
 def record_response(response):
     """Best-effort metric only; never block the email workflow on telemetry errors.
 
@@ -84,7 +101,7 @@ def record_response(response):
         pin = _price('YESTERBOX_PRICE_INPUT_PER_1M_USD')
         pout = _price('YESTERBOX_PRICE_OUTPUT_PER_1M_USD')
         cost = None
-        if priced_model and priced_model == model and pin is not None and pout is not None:
+        if _matches_priced_model(priced_model, model) and pin is not None and pout is not None:
             cost = str((Decimal(incoming) * pin + Decimal(outgoing) * pout) / Decimal(1_000_000))
         owner, operation, job = scope
         with _db() as con:

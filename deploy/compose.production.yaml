@@ -37,6 +37,11 @@ services:
       YESTERBOX_JOBS_DB: /app/.yesterbox_cache/api_jobs.sqlite3
       YESTERBOX_ACCOUNTS_DB: /app/.yesterbox_cache/accounts.sqlite3
       YESTERBOX_WORKER_STATE_DB: /app/.yesterbox_cache/worker_state.sqlite3
+      YESTERBOX_USAGE_DB: /app/.yesterbox_cache/openai_usage.sqlite3
+      YESTERBOX_DRAFT_LEDGER_DB: /app/.yesterbox_cache/draft_ledger.sqlite3
+      YESTERBOX_SESSIONS_DB: /app/.yesterbox_cache/sessions.sqlite3
+      YESTERBOX_OAUTH_STATE_DB: /app/.yesterbox_cache/oauth_states.sqlite3
+      YESTERBOX_SECURITY_DB: /app/.yesterbox_cache/security.sqlite3
     volumes:
       - yesterbox-data:/app/.yesterbox_cache
       - ${YESTERBOX_WEB_CREDENTIALS_FILE:?Set YESTERBOX_WEB_CREDENTIALS_FILE}:/app/credentials-web.json:ro

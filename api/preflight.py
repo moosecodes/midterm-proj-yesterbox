@@ -1,5 +1,6 @@
 """Fail-closed checks for Yesterbox production configuration; never prints secrets."""
 import os
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -29,10 +30,32 @@ def check_production_config(env=None):
         Fernet(key.encode())
     except (ValueError, TypeError, ImportError):
         issues.append('Valid Fernet credential encryption key required')
-    for field in ('YESTERBOX_JOBS_DB', 'YESTERBOX_ACCOUNTS_DB'):
+    if env.get('YESTERBOX_AI_QUOTAS_REQUIRED') != '1':
+        issues.append('AI quotas must be required in production')
+    rates = {}
+    for field in ('YESTERBOX_AI_DAILY_USD', 'YESTERBOX_AI_MONTHLY_USD',
+                  'YESTERBOX_PRICE_INPUT_PER_1M_USD', 'YESTERBOX_PRICE_OUTPUT_PER_1M_USD'):
+        try:
+            value = Decimal(env.get(field, ''))
+            if not value.is_finite() or value <= 0:
+                raise InvalidOperation
+            rates[field] = value
+        except (InvalidOperation, ValueError, TypeError):
+            issues.append(f'{field} must be a positive finite amount')
+    if (rates.get('YESTERBOX_AI_DAILY_USD') is not None
+            and rates.get('YESTERBOX_AI_MONTHLY_USD') is not None
+            and rates['YESTERBOX_AI_DAILY_USD'] > rates['YESTERBOX_AI_MONTHLY_USD']):
+        issues.append('Daily AI budget cannot exceed monthly budget')
+    if env.get('YESTERBOX_PRICED_MODEL') != 'gpt-4o-mini':
+        issues.append('YESTERBOX_PRICED_MODEL must match the supported gpt-4o-mini assessor model')
+    for field in ('YESTERBOX_JOBS_DB', 'YESTERBOX_ACCOUNTS_DB',
+                  'YESTERBOX_USAGE_DB', 'YESTERBOX_DRAFT_LEDGER_DB',
+                  'YESTERBOX_SESSIONS_DB', 'YESTERBOX_OAUTH_STATE_DB',
+                  'YESTERBOX_SECURITY_DB', 'YESTERBOX_WORKER_STATE_DB'):
+
         path = env.get(field)
-        if not path or path == ':memory:':
-            issues.append(f'{field} must be a persistent path')
+        if not path or path == ':memory:' or not Path(path).is_absolute() or not Path(path).is_relative_to('/app/.yesterbox_cache'):
+            issues.append(f'{field} must be an absolute path under /app/.yesterbox_cache')
     return issues
 
 
