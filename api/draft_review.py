@@ -57,6 +57,23 @@ def _gmail(service, operation):
         raise HTTPException(502, "Gmail request failed") from exc
 
 
+def _create_draft_without_retry(operation):
+    """Make exactly one Gmail drafts.create attempt.
+
+    Gmail may persist the draft even when the response is lost. Automatically
+    retrying a non-idempotent create can therefore produce two drafts.
+    Callers must keep the ledger reservation when the outcome is uncertain.
+    """
+    try:
+        return operation.execute(num_retries=0)
+    except HttpError as exc:
+        # Do not leak provider responses, and do not reinterpret 404/410 as
+        # message-not-found after a write that might have succeeded.
+        raise HTTPException(502, "Gmail draft creation outcome uncertain") from exc
+    except Exception as exc:
+        raise HTTPException(502, "Gmail draft creation outcome uncertain") from exc
+
+
 def _reply_context(service, message_id):
     if not _ID.fullmatch(message_id):
         raise HTTPException(404, "Message not found")
@@ -185,7 +202,8 @@ def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(cu
         email.set_content(payload.body.strip())
         raw = base64.urlsafe_b64encode(email.as_bytes()).decode("ascii")
         try:
-            draft = _gmail(service, service.users().drafts().create(userId="me", body={
+            # Non-idempotent Gmail create must never be automatically retried.
+            draft = _create_draft_without_retry(service.users().drafts().create(userId="me", body={
                 "message": {"raw": raw, "threadId": context["thread_id"]}
             }))
             draft_id = draft.get("id")
@@ -220,6 +238,59 @@ def draft_approval_history(limit: int = 25, user_id: str = Depends(current_user)
     if not 1 <= limit <= 50:
         raise HTTPException(422, "Invalid limit")
     return {"approvals": draft_ledger.recent(user_id, limit)}
+
+
+@router.get("/drafts/reconcile")
+def reconcile_draft(thread_id: str, user_id: str = Depends(current_user)):
+    """Read-only inspection of a previously approved conversation.
+
+    A matching draft is only a *candidate*: Gmail draft metadata alone cannot
+    establish that it came from this particular approval operation.
+    Never changes ledger status or permits another create request.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", thread_id):
+        raise HTTPException(422, "Invalid thread id")
+    approval = draft_ledger.get(user_id, thread_id)
+    if approval is None:
+        raise HTTPException(404, "No approval record for this conversation")
+
+    service = user_gmail_service(user_id)
+    matches = []
+    seen_ids = set()
+    seen_tokens = set()
+    token = None
+    # Never claim absence based on an incomplete listing; deliberately bound
+    # the scan so it cannot run forever on a malformed/paginated API response.
+    for _ in range(100):
+        params = {"userId": "me", "maxResults": 100}
+        if token:
+            params["pageToken"] = token
+        page = _gmail(service, service.users().drafts().list(**params))
+        for item in page.get("drafts", []):
+            message = item.get("message") or {}
+            draft_id = item.get("id")
+            if message.get("threadId") == thread_id and isinstance(draft_id, str) and draft_id not in seen_ids:
+                seen_ids.add(draft_id)
+                matches.append(draft_id)
+        token = page.get("nextPageToken")
+        if not token:
+            break
+        if not isinstance(token, str) or token in seen_tokens:
+            raise HTTPException(503, "Unable to complete Gmail draft inspection")
+        seen_tokens.add(token)
+    else:
+        raise HTTPException(503, "Unable to complete Gmail draft inspection")
+
+    return {
+        "thread_id": thread_id,
+        "approval_status": approval["status"],
+        "approval_message_id": approval["message_id"],
+        "recorded_draft_id": approval["draft_id"],
+        "matching_draft_ids": matches,
+        "classification": "possible_match" if matches else "not_found_in_current_drafts",
+        "manual_review_required": True,
+        "approval_lock_preserved": True,
+    }
 
 
 def install_draft_review(app):
