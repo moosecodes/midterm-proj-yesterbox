@@ -18,6 +18,10 @@ class CredentialStoreError(Exception):
     """Credential storage or decryption failed; do not expose secrets in logs."""
 
 
+class CredentialDecryptionError(CredentialStoreError):
+    """Stored ciphertext cannot be decrypted with the configured key."""
+
+
 def _cipher():
     key = os.environ.get('YESTERBOX_TOKEN_ENCRYPTION_KEY')
     if not key:
@@ -91,7 +95,7 @@ def load_credentials(user_id: str) -> str | None:
     try:
         return cipher.decrypt(row[0]).decode('utf-8')
     except (InvalidToken, UnicodeDecodeError) as exc:
-        raise CredentialStoreError('Unable to decrypt stored credentials') from exc
+        raise CredentialDecryptionError('Unable to decrypt stored credentials') from exc
 
 
 def disconnect_google(user_id: str) -> None:

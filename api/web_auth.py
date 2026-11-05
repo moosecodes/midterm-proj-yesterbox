@@ -11,7 +11,10 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from api.account_store import get_or_create_user, load_credentials, store_credentials
+from api.account_store import (
+    CredentialDecryptionError, CredentialStoreError,
+    get_or_create_user, load_credentials, store_credentials,
+)
 from api import session_store, oauth_state_store
 
 router = APIRouter(prefix="/auth", tags=["web-auth"])
@@ -97,12 +100,43 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     user_id = get_or_create_user(claims["sub"])
     # A consent run may omit a previously-issued refresh token. Preserve it
     # only for this *verified same Google user*, not for a different account.
-    previous_json = load_credentials(user_id)
+    # A successful, verified Google consent round-trip is required to recover
+    # an unreadable local token. Never erase an unreadable record unless Google
+    # issued a NEW refresh token for the same verified Google identity.
+    try:
+        previous_json = load_credentials(user_id)
+    except CredentialDecryptionError:
+        if not credentials.refresh_token:
+            raise HTTPException(
+                409,
+                "Stored Google connection cannot be decrypted. Restore the original "
+                "encryption key, or revoke Yesterbox access in Google and sign in again.",
+            )
+        previous_json = None
+    except CredentialStoreError as exc:
+        raise HTTPException(503, "Google credential storage is not configured correctly") from exc
+
     if not credentials.refresh_token and previous_json:
         from google.oauth2.credentials import Credentials
-        previous = Credentials.from_authorized_user_info(__import__('json').loads(previous_json))
-        credentials.refresh_token = previous.refresh_token
-    store_credentials(user_id, credentials.to_json())
+        try:
+            previous = Credentials.from_authorized_user_info(__import__('json').loads(previous_json))
+            credentials.refresh_token = previous.refresh_token
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(409, "Stored Google connection is invalid; reconnect Google") from exc
+
+    # Refuse to replace a stored token with an access-token-only OAuth response.
+    # A short-lived access token alone would make the connection appear healthy
+    # temporarily but break all background jobs when it expires.
+    if not credentials.refresh_token:
+        raise HTTPException(
+            409,
+            "Google did not issue a refresh token. Revoke Yesterbox's access in "
+            "your Google Account settings, then sign in again.",
+        )
+    try:
+        store_credentials(user_id, credentials.to_json())
+    except CredentialStoreError as exc:
+        raise HTTPException(503, "Google credential storage is unavailable") from exc
     old_sid = request.session.get("sid")
     session_store.revoke(old_sid)
     request.session.clear()

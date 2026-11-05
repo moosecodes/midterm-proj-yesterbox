@@ -1,7 +1,7 @@
 """Session-authenticated, read-only tenant API. Never accepts identity from headers."""
 import json
 from fastapi import APIRouter, Depends, HTTPException, Request
-from api.account_store import load_credentials, CredentialStoreError
+from api.account_store import load_credentials, CredentialStoreError, CredentialDecryptionError
 from api import session_store
 from api.web_auth import require_csrf
 from api.jobs import create_job, get_owned_job, list_owned_jobs
@@ -31,8 +31,12 @@ def user_gmail_service(user_id: str):
         return build("gmail", "v1", credentials=credentials, cache_discovery=False)
     except HTTPException:
         raise
-    except (CredentialStoreError, ValueError, KeyError, TypeError) as exc:
-        raise HTTPException(503, "Google connection unavailable") from exc
+    except CredentialDecryptionError as exc:
+        raise HTTPException(503, "Stored Google credentials cannot be decrypted; restore the encryption key or reconnect Google") from exc
+    except CredentialStoreError as exc:
+        raise HTTPException(503, "Google credential storage unavailable") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(409, "Stored Google connection is invalid; reconnect Google") from exc
 
 @router.get("/inbox")
 def inbox(user_id: str = Depends(current_user)):
