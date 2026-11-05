@@ -106,7 +106,7 @@ def _reply_context(service, message_id):
     return {
         "message_id": message_id, "thread_id": thread_id, "to": recipient,
         "account": account, "subject": subject, "rfc_id": rfc_id,
-        "references": _header(original, "References"),
+        "references": _header(original, "References"), "thread_messages": messages,
         "body": _body_text(original.get("payload") or {})[:8000],
     }
 
@@ -125,6 +125,50 @@ def _no_draft_in_thread(service, thread_id):
             return
 
 
+def _allow_new_message_approval(user_id, context):
+    """Saved prior messages are allowed only when provably older in this thread.
+
+    Pending/uncertain approvals always block; a saved approval never permits
+    a repeat for its original message, even if its Gmail draft disappeared.
+    """
+    previous = draft_ledger.approvals_in_thread(user_id, context["thread_id"])
+    if not previous:
+        return
+
+    # A repeated approval for the same message must always be rejected.
+    if any(
+        entry["message_id"] == context["message_id"]
+        for entry in previous
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="A draft approval already exists for this message",
+        )
+
+    # Never permit another draft without verified thread history.
+    if not isinstance(context.get("thread_messages"), list):
+        raise HTTPException(
+            status_code=409,
+            detail="Unable to verify Gmail conversation history",
+        )
+    messages = {m.get("id"): m for m in context["thread_messages"]}
+    current = messages.get(context["message_id"])
+    try:
+        current_time = int(current["internalDate"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(409, "Unable to verify conversation chronology") from None
+    for approval in previous:
+        if approval["status"] != "saved":
+            raise HTTPException(409, "Previous draft outcome must be reviewed before another reply")
+        old = messages.get(approval["message_id"])
+        try:
+            old_time = int(old["internalDate"])
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(409, "Unable to verify previous conversation message") from None
+        if approval["message_id"] == context["message_id"] or old_time >= current_time:
+            raise HTTPException(409, "A draft approval already exists for this message")
+
+
 def _throttle_preview(user_id):
     now = time.monotonic()
     with _preview_guard:
@@ -139,8 +183,7 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
     _throttle_preview(user_id)
     service = user_gmail_service(user_id)
     context = _reply_context(service, payload.message_id)
-    if draft_ledger.get(user_id, context["thread_id"]):
-        raise HTTPException(409, "A draft approval already exists for this conversation")
+    _allow_new_message_approval(user_id, context)
     _no_draft_in_thread(service, context["thread_id"])
     # Do not import the legacy CLI Gmail singleton. Only the AI helper is used.
     try:
@@ -186,8 +229,7 @@ def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(cu
         lock = _locks.setdefault(lock_id, threading.Lock())
     with lock:
         context = _reply_context(service, payload.message_id)
-        if draft_ledger.get(user_id, context["thread_id"]):
-            raise HTTPException(409, "A draft approval already exists for this conversation; check Gmail Drafts")
+        _allow_new_message_approval(user_id, context)
         _no_draft_in_thread(service, context["thread_id"])
         operation = draft_ledger.reserve(user_id, context["thread_id"], payload.message_id)
         if operation is None:
