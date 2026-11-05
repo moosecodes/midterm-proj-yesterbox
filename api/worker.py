@@ -87,11 +87,20 @@ def run_once(processor=None, *, heartbeat_interval=HEARTBEAT_SECONDS, owner_mode
             with usage_scope(user_id, operation="assessment", job_id=ident):
                 result = processor() if processor else execute_assessment_job(user_id)
         except Exception as exc:
-            logger.error(
-                "Assessment job %s failed (%s)",
-                ident,
-                type(exc).__name__,
-            )
+            from fastapi import HTTPException
+
+            if isinstance(exc, HTTPException):
+                logger.error(
+                    "Assessment job %s failed (HTTP %d)",
+                    ident,
+                    exc.status_code,
+                )
+            else:
+                logger.error(
+                    "Assessment job %s failed (%s)",
+                    ident,
+                    type(exc).__name__,
+                )
             if not lost.is_set():
                 try:
                     if _transient(exc):
