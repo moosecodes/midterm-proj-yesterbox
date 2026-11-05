@@ -49,6 +49,35 @@ def _transient(exc):
         return False
 
 
+def _failure_policy(exc):
+    """Return a fixed, privacy-safe failure code and whether retry is appropriate."""
+    from fastapi import HTTPException
+
+    if isinstance(exc, HTTPException):
+        if exc.status_code == 403:
+            return 'google_not_connected', False
+        if exc.status_code == 409:
+            return 'google_connection_invalid', False
+        if exc.status_code == 503:
+            return 'google_credentials_unavailable', False
+        if exc.status_code in (408, 429, 500, 502, 504):
+            return 'temporary_failure', True
+        return 'assessment_failed', False
+
+    status = getattr(getattr(exc, 'resp', None), 'status', None)
+    try:
+        status = int(status)
+    except (TypeError, ValueError):
+        status = None
+    if status == 401:
+        return 'google_authorization_expired', False
+    if status == 403:
+        return 'google_access_denied', False
+    if _transient(exc):
+        return 'temporary_failure', True
+    return 'assessment_failed', False
+
+
 def _heartbeat(ident, token, stop, lease_lost, *, interval):
     """Renew while processing; never print credential or exception details."""
     while not stop.wait(interval):
@@ -87,26 +116,15 @@ def run_once(processor=None, *, heartbeat_interval=HEARTBEAT_SECONDS, owner_mode
             with usage_scope(user_id, operation="assessment", job_id=ident):
                 result = processor() if processor else execute_assessment_job(user_id)
         except Exception as exc:
-            from fastapi import HTTPException
-
-            if isinstance(exc, HTTPException):
-                logger.error(
-                    "Assessment job %s failed (HTTP %d)",
-                    ident,
-                    exc.status_code,
-                )
-            else:
-                logger.error(
-                    "Assessment job %s failed (%s)",
-                    ident,
-                    type(exc).__name__,
-                )
+            error_code, retryable = _failure_policy(exc)
+            # Do not log raw exception text: it can contain email or token data.
+            logger.error("Assessment job %s failed (code=%s)", ident, error_code)
             if not lost.is_set():
                 try:
-                    if _transient(exc):
+                    if retryable:
                         retry_job(ident, claim_token=token)
                     else:
-                        finish_job(ident, error_code='assessment_failed', claim_token=token)
+                        finish_job(ident, error_code=error_code, claim_token=token)
                 except ValueError:
                     pass  # Worker was superseded; do not overwrite its result.
         else:

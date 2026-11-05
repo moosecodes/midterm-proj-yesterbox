@@ -27,7 +27,7 @@ def test_worker_error_log_redacts_exception(caplog, monkeypatch, tmp_path):
     with caplog.at_level('ERROR'):
         run_once(lambda: (_ for _ in ()).throw(ValueError('PRIVATE_EXAMPLE_EMAIL_CONTENT')))
     assert 'PRIVATE_EXAMPLE_EMAIL_CONTENT' not in caplog.text
-    assert 'ValueError' in caplog.text
+    assert 'code=assessment_failed' in caplog.text
 
 
 def test_jobs_database_is_private_and_not_symlink(monkeypatch, tmp_path):
