@@ -24,3 +24,7 @@ __pycache__/
 .DS_Store
 .vscode/
 .env.docker.local
+
+# Playwright test artifacts
+frontend/test-results/
+frontend/playwright-report/
