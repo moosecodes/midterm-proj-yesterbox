@@ -167,9 +167,9 @@ IMPORTANT DECISION RULES:
   to false and explain the next step in recommended_action.
 """
 
-    response = client.chat.completions.create(
-        model=MODEL,
-        temperature=0,
+    from api.quota import completion
+    response = completion(
+        client, model=MODEL, max_tokens=800, temperature=0,
         response_format={"type": "json_object"},
         messages=[
             {"role": "system", "content": system_prompt},
@@ -177,8 +177,6 @@ IMPORTANT DECISION RULES:
         ],
     )
 
-    from api.usage import record_response
-    record_response(response)
 
     raw = response.choices[0].message.content
     if not raw:

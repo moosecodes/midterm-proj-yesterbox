@@ -28,3 +28,6 @@ __pycache__/
 # Playwright test artifacts
 frontend/test-results/
 frontend/playwright-report/
+
+# Playwright artifacts
+test-results/

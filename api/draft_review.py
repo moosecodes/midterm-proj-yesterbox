@@ -142,6 +142,11 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
         if not text.strip() or len(text) > 8000:
             raise ValueError("Invalid draft text")
     except Exception as exc:
+        from api.quota import BudgetExceeded, BudgetConfigurationError
+        if isinstance(exc, BudgetExceeded):
+            raise HTTPException(429, "AI spending limit reached") from exc
+        if isinstance(exc, BudgetConfigurationError):
+            raise HTTPException(503, "AI spending limits unavailable") from exc
         raise HTTPException(502, "Unable to generate reply preview") from exc
     return {"message_id": payload.message_id, "to": context["to"], "subject": _reply_subject(context["subject"]), "body": text.strip(), "saved": False}
 
