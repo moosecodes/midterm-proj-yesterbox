@@ -1,0 +1,215 @@
+"""Yesterbox SQLite backup/verify/staged restore.
+
+For a coordinated snapshot of all SQLite files, STOP API and worker first.
+This tool does not back up encryption keys or OAuth client configuration.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import stat
+import tempfile
+from datetime import datetime, timezone
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / '.yesterbox_cache'
+DATABASES = {
+    'jobs': ('YESTERBOX_JOBS_DB', 'api_jobs.sqlite3'),
+    'accounts': ('YESTERBOX_ACCOUNTS_DB', 'accounts.sqlite3'),
+    'worker_state': ('YESTERBOX_WORKER_STATE_DB', 'worker_state.sqlite3'),
+    'usage': ('YESTERBOX_USAGE_DB', 'openai_usage.sqlite3'),
+    'draft_ledger': ('YESTERBOX_DRAFT_LEDGER_DB', 'draft_ledger.sqlite3'),
+    'sessions': ('YESTERBOX_SESSIONS_DB', 'sessions.sqlite3'),
+    'oauth_state': ('YESTERBOX_OAUTH_STATE_DB', 'oauth_states.sqlite3'),
+    'security': ('YESTERBOX_SECURITY_DB', 'security.sqlite3'),
+}
+SNAPSHOT_PREFIX = 'yesterbox-backup-'
+SCHEMA_VERSION = 1
+
+
+def _private_dir(path):
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError('Refusing symlink directory')
+    if not path.exists():
+        path.mkdir(mode=0o700, parents=True)
+    if not path.is_dir():
+        raise ValueError('Expected directory')
+    if os.name == 'posix':
+        path.chmod(0o700)
+    return path
+
+
+def _regular_file(path):
+    path = Path(path)
+    mode = path.lstat().st_mode
+    if not stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+        raise ValueError('Refusing non-regular database or backup file')
+
+
+def _hash(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as source:
+        for block in iter(lambda: source.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _verify_sqlite(path):
+    # Immutable read-only view prevents verification from modifying source files.
+    connection = sqlite3.connect(f'{Path(path).resolve().as_uri()}?mode=ro&immutable=1', uri=True)
+    try:
+        row = connection.execute('PRAGMA integrity_check').fetchone()
+        if row is None or row[0] != 'ok':
+            raise ValueError('SQLite integrity check failed')
+    finally:
+        connection.close()
+
+
+def _paths(env):
+    return {key: Path(env.get(var, str(CACHE / default))) for key, (var, default) in DATABASES.items()}
+
+
+def create_backup(backup_root, *, env=None, require_all=False, keep=None, now=None):
+    env = os.environ if env is None else env
+    if keep is not None and keep < 1:
+        raise ValueError('Retention count must be at least one')
+    backup_root = _private_dir(backup_root)
+    sources = _paths(env)
+    if backup_root.resolve() == CACHE.resolve() or backup_root.resolve().is_relative_to(CACHE.resolve()):
+        raise ValueError('Store backups outside the live cache directory')
+    present = {}
+    for name, source in sources.items():
+        if source.is_symlink():
+            raise ValueError('Refusing symlink database')
+        if source.exists():
+            _regular_file(source)
+            present[name] = source
+        elif require_all:
+            raise FileNotFoundError(f'Missing required database: {name}')
+    if not present:
+        raise ValueError('No existing SQLite databases found; refusing empty backup')
+    instant = now or datetime.now(timezone.utc)
+    stamp = instant.strftime('%Y%m%dT%H%M%S%fZ')
+    target = backup_root / (SNAPSHOT_PREFIX + stamp)
+    if target.exists() or target.is_symlink():
+        raise FileExistsError('Backup snapshot already exists')
+    staging = Path(tempfile.mkdtemp(prefix='.yesterbox-incomplete-', dir=backup_root))
+    staging.chmod(0o700)
+    try:
+        entries = {}
+        for name, source in present.items():
+            dest = staging / DATABASES[name][1]
+            # source opened read-only; SQLite online backup includes committed WAL state.
+            uri = source.resolve().as_uri() + '?mode=ro'
+            with sqlite3.connect(uri, uri=True, timeout=30) as live:
+                with sqlite3.connect(dest) as copy:
+                    live.backup(copy, pages=100, sleep=0.1)
+            dest.chmod(0o600)
+            _verify_sqlite(dest)
+            entries[name] = {'file': dest.name, 'sha256': _hash(dest), 'bytes': dest.stat().st_size}
+        manifest = {'version': SCHEMA_VERSION, 'created_utc': instant.isoformat(), 'databases': entries,
+                    'coordinated_shutdown_required': True}
+        manifest_path = staging / 'manifest.json'
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + '\n')
+        manifest_path.chmod(0o600)
+        staging.rename(target)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    # Prune only after a verified, successful new backup, and only tool-named directories.
+    if keep is not None:
+        candidates = sorted((x for x in backup_root.iterdir()
+                             if x.is_dir() and not x.is_symlink() and
+                             re.fullmatch(r'yesterbox-backup-\d{8}T\d{12}Z', x.name)), reverse=True)
+        for old in candidates[keep:]:
+            verify_backup(old)  # Never delete unknown or corrupt backup automatically.
+            shutil.rmtree(old)
+    return target
+
+
+def verify_backup(snapshot):
+    snapshot = Path(snapshot)
+    if snapshot.is_symlink() or not snapshot.is_dir():
+        raise ValueError('Invalid snapshot directory')
+    manifest_file = snapshot / 'manifest.json'
+    _regular_file(manifest_file)
+    manifest = json.loads(manifest_file.read_text())
+    if manifest.get('version') != SCHEMA_VERSION or not isinstance(manifest.get('databases'), dict):
+        raise ValueError('Invalid snapshot manifest')
+    entries = manifest['databases']
+    if not entries or set(entries) - set(DATABASES):
+        raise ValueError('Unknown or empty database entries')
+    for name, info in entries.items():
+        if not isinstance(info, dict) or info.get('file') != DATABASES[name][1]:
+            raise ValueError('Unexpected backup file name')
+        path = snapshot / info['file']
+        _regular_file(path)
+        if path.stat().st_size != info['bytes'] or _hash(path) != info['sha256']:
+            raise ValueError('Backup checksum mismatch')
+        _verify_sqlite(path)
+    return manifest
+
+
+def stage_restore(snapshot, dest):
+    # Restore always stages into a new directory; never overwrites production files.
+    manifest = verify_backup(snapshot)
+    dest = Path(dest)
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError('Restore destination must not exist')
+    if dest.resolve().is_relative_to(CACHE.resolve()):
+        raise ValueError('Refusing restore into live SQLite directory')
+    _private_dir(dest.parent)
+    staging = Path(tempfile.mkdtemp(prefix='.restore-incomplete-', dir=dest.parent))
+    staging.chmod(0o700)
+    try:
+        for info in manifest['databases'].values():
+            source = Path(snapshot) / info['file']
+            target = staging / info['file']
+            shutil.copyfile(source, target, follow_symlinks=False)
+            target.chmod(0o600)
+            _verify_sqlite(target)
+        shutil.copyfile(Path(snapshot) / 'manifest.json', staging / 'manifest.json')
+        (staging / 'manifest.json').chmod(0o600)
+        staging.rename(dest)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return dest
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    backup = sub.add_parser('backup', help='Back up currently configured SQLite databases')
+    backup.add_argument('--dest', required=True, type=Path, help='Root folder OUTSIDE live SQLite storage')
+    backup.add_argument('--require-all', action='store_true', help='Fail if any of eight databases are missing')
+    backup.add_argument('--keep', type=int, help='Keep newest N verified snapshots (optional)')
+    verify = sub.add_parser('verify', help='Verify checksum and integrity of all snapshot databases')
+    verify.add_argument('snapshot', type=Path)
+    restore = sub.add_parser('restore-staging', help='Extract into new directory, never into live data')
+    restore.add_argument('snapshot', type=Path)
+    restore.add_argument('--dest', required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == 'backup':
+            path = create_backup(args.dest, require_all=args.require_all, keep=args.keep)
+            print(f'Backup verified: {path}')
+        elif args.command == 'verify':
+            manifest = verify_backup(args.snapshot)
+            print(f"Verified {len(manifest['databases'])} SQLite databases")
+        else:
+            path = stage_restore(args.snapshot, args.dest)
+            print(f'Staged restore verified: {path}')
+    except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as exc:
+        print(f'Backup operation failed: {type(exc).__name__}: {exc}')
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
