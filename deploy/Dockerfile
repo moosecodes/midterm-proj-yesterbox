@@ -6,7 +6,15 @@ RUN pip install --no-cache-dir -r requirements.txt -r requirements-api.txt -r re
 # Copy only runtime code; never copy the complete build context.
 COPY api/ ./api/
 COPY *.py ./
-RUN mkdir -p /app/.yesterbox_cache && chown -R 10001:10001 /app
-USER 10001
+# Dedicated unprivileged application identity.
+RUN groupadd --gid 10001 yesterbox \
+    && useradd --uid 10001 --gid 10001 \
+       --home-dir /app --no-create-home \
+       --shell /usr/sbin/nologin yesterbox \
+    && mkdir -p /app/.yesterbox_cache \
+    && chown -R 10001:10001 /app \
+    && chmod 700 /app/.yesterbox_cache
+
+USER 10001:10001
 EXPOSE 8000
 CMD ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
