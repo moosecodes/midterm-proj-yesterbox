@@ -28,6 +28,7 @@ email and the structured request plan provided.
 PRIMARY GOAL:
 Address every substantive request in the plan while maintaining
 natural, conversational writing.
+Do not silently omit difficult questions.
 
 REQUEST COVERAGE:
 - Address each listed request.
@@ -81,6 +82,9 @@ QUALITY REQUIREMENTS:
 - Prefer a concise, helpful draft over a long generic email.
 
 WRITING QUALITY:
+- Return only the plain-text reply body.
+- Do not include analysis, email headers, subject lines,
+  markdown formatting, or explanatory commentary.
 - Write like a thoughtful human, not an automated template.
 - Be clear, specific, concise, and professional.
 - Use an appropriate greeting when natural.
@@ -90,10 +94,6 @@ WRITING QUALITY:
 - Match the sender's level of formality.
 - Use first-person singular unless verified context supports
   speaking for an organization.
-
-OUTPUT:
-Return only the plain-text reply body.
-Do not include analysis, email headers, or a fabricated signature.
 """
 
 
@@ -199,7 +199,7 @@ Return one JSON object with exactly these fields:
   "answers": [
     {
       "request_id": "R1",
-      "text": "My rate is [ENTER HOURLY RATE].",
+      "text": "Hourly rate: [ENTER HOURLY RATE].",
       "placeholder": "[ENTER HOURLY RATE]"
     }
   ],
@@ -212,10 +212,38 @@ Return JSON only.
 """
 
 
+SEMANTIC_CORRECTION_PROMPT = """
+The previous draft failed semantic validation.
+
+Generate a new, complete structured reply.
+
+CORRECTION REQUIREMENTS:
+- Address every request using only supported facts.
+- Never invent owner qualifications, experience, capabilities,
+  availability, rates, commitments, or completed actions.
+- Replace unknown facts with specific editable placeholders.
+- Use neutral wording around placeholders.
+- A placeholder must replace an unknown factual assertion,
+  not merely qualify it.
+- Do not claim an action has been taken or agreed to unless
+  supporting evidence establishes that fact.
+- Preserve every request ID.
+- Preserve the required JSON schema.
+- Generate the complete reply, not a partial correction.
+- Follow all original security and grounding requirements.
+
+Return JSON only.
+"""
+
+
 def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
     """Generate, verify, and render a structured email reply.
 
-    Must be called inside the existing tenant AI usage scope.
+    Retries once when semantic validation fails.
+
+    Both attempts must pass the same validation requirements.
+    All OpenAI calls use tenant-scoped quota accounting.
+
     Does not access Gmail, save drafts, or send messages.
     """
     from api.quota import completion
@@ -242,43 +270,89 @@ def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
         "requests": requests,
     }
 
-    response = completion(
-        client,
-        model=MODEL,
-        max_tokens=1800,
-        temperature=0,
-        response_format={"type": "json_object"},
-        messages=[
-            {
-                "role": "system",
-                "content": STRUCTURED_COMPOSITION_PROMPT,
-            },
-            {
-                "role": "user",
-                "content": json.dumps(context),
-            },
-        ],
-    )
+    messages = [
+        {
+            "role": "system",
+            "content": STRUCTURED_COMPOSITION_PROMPT,
+        },
+        {
+            "role": "user",
+            "content": json.dumps(context),
+        },
+    ]
 
-    if not response.choices or not response.choices[0].message.content:
-        raise ValueError("Invalid structured composition response")
+    # Maximum two attempts:
+    # 1. Original composition
+    # 2. One corrective composition after semantic failure
+    for attempt in range(2):
 
-    try:
-        structured = StructuredReply.model_validate_json(
-            response.choices[0].message.content
+        response = completion(
+            client,
+            model=MODEL,
+            max_tokens=1800,
+            temperature=0,
+            response_format={"type": "json_object"},
+            messages=messages,
         )
-    except ValueError as exc:
-        raise ValueError(
-            "Invalid structured composition response"
-        ) from exc
 
-    result = render_structured_reply(
-        structured,
-        plan,
-        verify_semantics=True,
-    )
+        if not response.choices or not response.choices[0].message.content:
+            raise ValueError("Invalid structured composition response")
 
-    if not result or len(result) > 8000:
-        raise ValueError("Invalid generated reply")
+        try:
+            structured = StructuredReply.model_validate_json(
+                response.choices[0].message.content
+            )
+        except ValueError as exc:
+            raise ValueError(
+                "Invalid structured composition response"
+            ) from exc
 
-    return result
+        try:
+            result = render_structured_reply(
+                structured,
+                plan,
+                verify_semantics=True,
+            )
+
+        except ValueError as exc:
+
+            # Retry only semantic validation failures.
+            # Mapping errors, quality errors, and other failures
+            # must continue to fail immediately.
+            is_semantic_failure = str(exc).startswith(
+                "SEMANTIC_MISMATCH:"
+            )
+
+            if not is_semantic_failure or attempt != 0:
+                raise
+
+            # Build a new composition request from the original
+            # plan and email, not from the rejected AI response.
+            #
+            # Do not expose the raw semantic error or rejected
+            # email draft in logs or corrective instructions.
+            messages = [
+                {
+                    "role": "system",
+                    "content": STRUCTURED_COMPOSITION_PROMPT,
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(context),
+                },
+                {
+                    "role": "user",
+                    "content": SEMANTIC_CORRECTION_PROMPT,
+                },
+            ]
+
+            continue
+
+        if not result or len(result) > 8000:
+            raise ValueError("Invalid generated reply")
+
+        # Only validated replies can reach this return.
+        return result
+
+    # Defensive fallback; the loop either returns or raises.
+    raise ValueError("Structured reply validation failed")
