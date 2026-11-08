@@ -70,7 +70,7 @@ services:
       - yesterbox-data:/app/.yesterbox_cache
       - ${YESTERBOX_WEB_CREDENTIALS_FILE:?Set YESTERBOX_WEB_CREDENTIALS_FILE}:/app/credentials-web.json:ro
     command: ["sh", "-c", "python -m api.preflight && exec python -m api.worker_monitor --mode tenant --interval 5"]
-    networks: [backend]
+    networks: [backend, frontend]
 
 networks:
   frontend:
