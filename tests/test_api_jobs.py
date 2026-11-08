@@ -13,6 +13,7 @@ def test_job_workflow(monkeypatch):
     with tempfile.TemporaryDirectory() as td:
         monkeypatch.setenv('YESTERBOX_JOBS_DB', str(Path(td) / 'jobs.sqlite'))
         monkeypatch.setenv('YESTERBOX_API_KEY', 'test-secret')
+        monkeypatch.setenv('YESTERBOX_MULTIUSER', '0')
         client = TestClient(app)
         headers = {'X-API-Key': 'test-secret'}
         response = client.post('/api/v1/jobs/assessments', headers=headers)
@@ -43,6 +44,7 @@ def test_auth_and_missing_job(monkeypatch):
     with tempfile.TemporaryDirectory() as td:
         monkeypatch.setenv('YESTERBOX_JOBS_DB', str(Path(td) / 'jobs.sqlite'))
         monkeypatch.setenv('YESTERBOX_API_KEY', 'test-secret')
+        monkeypatch.setenv('YESTERBOX_MULTIUSER', '0')
         client = TestClient(app)
         assert client.post('/api/v1/jobs/assessments').status_code == 401
         assert client.get('/api/v1/jobs/missing', headers={'X-API-Key':'test-secret'}).status_code == 404

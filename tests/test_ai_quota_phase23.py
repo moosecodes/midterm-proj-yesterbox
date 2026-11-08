@@ -91,3 +91,202 @@ def test_legacy_scope_unchanged(configured):
     client = StubClient()
     call(client)
     assert client.calls == 1
+
+
+def test_two_draft_preview_calls_are_accounted_for(configured):
+    """Extraction and composition each record usage for the same owner."""
+    client = StubClient()
+
+    with usage.usage_scope("preview-owner", operation="draft_preview"):
+        # Simulated request extraction.
+        call(client)
+
+        # Simulated reply composition.
+        call(client)
+
+    assert client.calls == 2
+
+    summary = usage.summarize_owner("preview-owner")
+
+    assert summary["calls"] == 2
+    assert summary["prompt_tokens"] == 200
+    assert summary["completion_tokens"] == 40
+    assert summary["fully_priced"] is True
+
+    assert usage.summarize_owner("other-owner")["calls"] == 0
+
+    with sqlite3.connect(configured / "usage.sqlite3") as db:
+        records = db.execute(
+            """
+            SELECT owner_id, operation, model
+            FROM openai_usage
+            ORDER BY recorded_at
+            """
+        ).fetchall()
+
+        assert len(records) == 2
+
+        for owner_id, operation, model in records:
+            assert owner_id == "preview-owner"
+            assert operation == "draft_preview"
+            assert model == "gpt-4o-mini"
+
+        # Both confirmed calls must have released their reservations.
+        outstanding = db.execute(
+            "SELECT COUNT(*) FROM ai_budget_reservations"
+        ).fetchone()[0]
+
+        assert outstanding == 0
+
+
+def test_second_draft_preview_call_failure_preserves_accounting(configured):
+    """A failed second call must not erase first-call usage."""
+    first_client = StubClient()
+    second_client = StubClient(should_fail=True)
+
+    with usage.usage_scope("partial-preview-owner", operation="draft_preview"):
+        # Request extraction succeeds.
+        call(first_client)
+
+        # Reply composition has an uncertain provider outcome.
+        with pytest.raises(TimeoutError):
+            call(second_client)
+
+    assert first_client.calls == 1
+    assert second_client.calls == 1
+
+    summary = usage.summarize_owner("partial-preview-owner")
+
+    # The confirmed first call remains accounted for.
+    assert summary["calls"] == 1
+    assert summary["prompt_tokens"] == 100
+    assert summary["completion_tokens"] == 20
+
+    with sqlite3.connect(configured / "usage.sqlite3") as db:
+        recorded = db.execute(
+            """
+            SELECT owner_id, operation
+            FROM openai_usage
+            """
+        ).fetchall()
+
+        assert recorded == [
+            ("partial-preview-owner", "draft_preview")
+        ]
+
+        # The second call's outcome is uncertain, so its
+        # budget reservation must remain outstanding.
+        reservations = db.execute(
+            """
+            SELECT state
+            FROM ai_budget_reservations
+            """
+        ).fetchall()
+
+        assert reservations == [("unknown",)]
+
+
+def test_three_draft_preview_calls_are_accounted_for(configured):
+    """All three preview stages record usage for the same owner."""
+    client = StubClient()
+
+    with usage.usage_scope(
+        "three-stage-owner",
+        operation="draft_preview",
+    ):
+        # Request extraction.
+        call(client)
+
+        # Structured composition.
+        call(client)
+
+        # Semantic validation.
+        call(client)
+
+    assert client.calls == 3
+
+    summary = usage.summarize_owner("three-stage-owner")
+
+    assert summary["calls"] == 3
+    assert summary["prompt_tokens"] == 300
+    assert summary["completion_tokens"] == 60
+    assert summary["fully_priced"] is True
+
+    # No usage should leak to another account.
+    assert usage.summarize_owner("different-owner")["calls"] == 0
+
+    with sqlite3.connect(configured / "usage.sqlite3") as db:
+        records = db.execute(
+            """
+            SELECT owner_id, operation, model
+            FROM openai_usage
+            """
+        ).fetchall()
+
+        assert len(records) == 3
+        assert all(
+            owner == "three-stage-owner"
+            and operation == "draft_preview"
+            and model == "gpt-4o-mini"
+            for owner, operation, model in records
+        )
+
+        # Confirmed calls must release their reservations.
+        outstanding = db.execute(
+            "SELECT COUNT(*) FROM ai_budget_reservations"
+        ).fetchone()[0]
+
+        assert outstanding == 0
+
+
+def test_third_draft_preview_call_failure_preserves_accounting(configured):
+    """A failed semantic evaluation must preserve previous usage."""
+    successful = StubClient()
+    failing = StubClient(should_fail=True)
+
+    with usage.usage_scope(
+        "failed-validation-owner",
+        operation="draft_preview",
+    ):
+        # Request extraction succeeds.
+        call(successful)
+
+        # Structured composition succeeds.
+        call(successful)
+
+        # Semantic evaluation fails at the provider.
+        with pytest.raises(TimeoutError):
+            call(failing)
+
+    assert successful.calls == 2
+    assert failing.calls == 1
+
+    summary = usage.summarize_owner("failed-validation-owner")
+
+    assert summary["calls"] == 2
+    assert summary["prompt_tokens"] == 200
+    assert summary["completion_tokens"] == 40
+
+    with sqlite3.connect(configured / "usage.sqlite3") as db:
+        records = db.execute(
+            """
+            SELECT owner_id, operation
+            FROM openai_usage
+            """
+        ).fetchall()
+
+        assert len(records) == 2
+        assert all(
+            record == ("failed-validation-owner", "draft_preview")
+            for record in records
+        )
+
+        reservations = db.execute(
+            """
+            SELECT state
+            FROM ai_budget_reservations
+            """
+        ).fetchall()
+
+        # The uncertain third call retains its reservation.
+        assert reservations == [("unknown",)]

@@ -11,7 +11,10 @@ from api.main import app, gmail_client, inbox_reader
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
-        self.env = patch.dict(os.environ, {"YESTERBOX_API_KEY": "test-local-key"})
+        self.env = patch.dict(os.environ, {
+            "YESTERBOX_API_KEY": "test-local-key",
+            "YESTERBOX_MULTIUSER": "0",
+        })
         self.env.start()
 
     def tearDown(self):

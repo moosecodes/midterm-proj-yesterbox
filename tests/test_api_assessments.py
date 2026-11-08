@@ -12,7 +12,10 @@ from api.main import app, gmail_client
 class AssessmentApiTests(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
-        self.env = patch.dict(os.environ, {"YESTERBOX_API_KEY": "local-test-key"})
+        self.env = patch.dict(os.environ, {
+            "YESTERBOX_API_KEY": "local-test-key",
+            "YESTERBOX_MULTIUSER": "0",
+        })
         self.env.start()
         app.dependency_overrides[gmail_client] = lambda: object()
         self.df = pd.DataFrame([{

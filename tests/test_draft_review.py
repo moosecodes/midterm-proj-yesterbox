@@ -123,3 +123,250 @@ def test_gmail_failure_blocks_retry(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         dr.save_draft(req, SimpleNamespace(), "user1")
     assert exc.value.status_code == 409
+
+
+def test_preview_uses_context_aware_pipeline_without_saving(monkeypatch):
+    """Preview extracts, composes, and returns text without Gmail writes."""
+    from api import reply_composer, reply_request_extractor, usage
+    from api.reply_planning import ReplyPlan
+
+    gmail = Gmail()
+    calls = []
+
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
+    monkeypatch.setattr(
+        dr, "_body_text",
+        lambda payload: "Hi, just confirming I received your proposal.",
+    )
+
+    def fake_extract(email_text):
+        assert usage._SCOPE.get() is not None
+        assert "Subject: Meeting request\n" in email_text
+        assert "Original email:\n" in email_text
+        assert "received your proposal" in email_text
+
+        calls.append("extract")
+        return ReplyPlan(requests=[])
+
+    def fake_compose(email_text, plan):
+        assert usage._SCOPE.get() is not None
+        assert plan.requests == []
+
+        calls.append("compose")
+        return "Thanks for letting me know!"
+
+    monkeypatch.setattr(
+        reply_request_extractor,
+        "extract_reply_requests",
+        fake_extract,
+    )
+    monkeypatch.setattr(
+        reply_composer,
+        "compose_structured_reply",
+        fake_compose,
+    )
+
+    result = dr.preview_draft(
+        dr.PreviewRequest(message_id="18abcdef0123456"),
+        SimpleNamespace(),
+        "user-preview",
+    )
+
+    assert calls == ["extract", "compose"]
+    assert result["body"] == "Thanks for letting me know!"
+    assert result["subject"] == "Re: Meeting request"
+    assert result["saved"] is False
+
+    # Preview must never create a Gmail draft.
+    assert gmail.saved == []
+
+
+def test_preview_quality_failure_returns_safe_error(monkeypatch):
+    """Rejected AI output must not be returned or saved to Gmail."""
+    from api import reply_composer, reply_request_extractor
+    from api.reply_planning import ReplyPlan
+
+    gmail = Gmail()
+    rejected_text = "I'll get back to you with my rate. Best,\n[YOUR NAME]"
+
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
+    monkeypatch.setattr(
+        dr, "_body_text",
+        lambda payload: "What is your hourly rate?",
+    )
+
+    plan = ReplyPlan.model_validate({
+        "requests": [{
+            "request": "What is your hourly rate?",
+            "kind": "question",
+            "status": "needs_owner_input",
+            "owner_input_needed": "Provide hourly rate",
+        }]
+    })
+
+    monkeypatch.setattr(
+        reply_request_extractor,
+        "extract_reply_requests",
+        lambda email_text: plan,
+    )
+    monkeypatch.setattr(
+        reply_composer,
+        "compose_structured_reply",
+        lambda *_: (_ for _ in ()).throw(
+            ValueError("SEMANTIC_MISMATCH: Rejected reply")
+        ),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        dr.preview_draft(
+            dr.PreviewRequest(message_id="18abcdef0123456"),
+            SimpleNamespace(),
+            "user-quality-failure",
+        )
+
+    assert exc.value.status_code == 502
+    assert exc.value.detail == "Unable to generate reply preview"
+    assert rejected_text not in str(exc.value.detail)
+    assert gmail.saved == []
+
+
+@pytest.mark.parametrize(
+    ("error_name", "expected_status", "expected_detail"),
+    [
+        ("BudgetExceeded", 429, "AI spending limit reached"),
+        (
+            "BudgetConfigurationError",
+            503,
+            "AI spending limits unavailable",
+        ),
+    ],
+)
+def test_preview_budget_failures_are_safe(
+    monkeypatch,
+    error_name,
+    expected_status,
+    expected_detail,
+):
+    """AI budget failures must not compose, save, or leak internals."""
+    from api import reply_composer, reply_request_extractor
+    from api import quota
+
+    gmail = Gmail()
+    composer_calls = []
+
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
+    monkeypatch.setattr(
+        dr,
+        "_body_text",
+        lambda payload: "What is your hourly rate?",
+    )
+
+    error_type = getattr(quota, error_name)
+
+    def fail_extraction(email_text):
+        raise error_type("Sensitive internal budget details")
+
+    def unexpected_composition(email_text, plan):
+        composer_calls.append(True)
+        raise AssertionError("Composer must not run")
+
+    monkeypatch.setattr(
+        reply_request_extractor,
+        "extract_reply_requests",
+        fail_extraction,
+    )
+    monkeypatch.setattr(
+        reply_composer,
+        "compose_structured_reply",
+        unexpected_composition,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        dr.preview_draft(
+            dr.PreviewRequest(message_id="18abcdef0123456"),
+            SimpleNamespace(),
+            f"user-budget-{error_name}",
+        )
+
+    assert exc.value.status_code == expected_status
+    assert exc.value.detail == expected_detail
+    assert "Sensitive internal" not in str(exc.value.detail)
+    assert composer_calls == []
+    assert gmail.saved == []
+
+
+@pytest.mark.parametrize(
+    ("error_name", "expected_status"),
+    [
+        ("BudgetExceeded", 429),
+        ("BudgetConfigurationError", 503),
+    ],
+)
+def test_preview_composer_budget_failure(
+    monkeypatch,
+    error_name,
+    expected_status,
+):
+    """Second AI call must preserve budget handling and never save."""
+    from api import quota, reply_composer, reply_request_extractor, usage
+    from api.reply_planning import ReplyPlan
+
+    gmail = Gmail()
+    calls = []
+    user_id = f"user-composer-budget-{error_name}"
+
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
+    monkeypatch.setattr(
+        dr,
+        "_body_text",
+        lambda payload: "What is your hourly rate?",
+    )
+
+    def fake_extract(email_text):
+        scope = usage._SCOPE.get()
+        assert scope is not None
+        calls.append(("extract", scope))
+        return ReplyPlan(requests=[])
+
+    def fail_compose(email_text, plan):
+        scope = usage._SCOPE.get()
+        assert scope is not None
+        calls.append(("compose", scope))
+        raise getattr(quota, error_name)(
+            "Sensitive internal budget details"
+        )
+
+    monkeypatch.setattr(
+        reply_request_extractor,
+        "extract_reply_requests",
+        fake_extract,
+    )
+    monkeypatch.setattr(
+        reply_composer,
+        "compose_structured_reply",
+        fail_compose,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        dr.preview_draft(
+            dr.PreviewRequest(message_id="18abcdef0123456"),
+            SimpleNamespace(),
+            user_id,
+        )
+
+    assert exc.value.status_code == expected_status
+    assert "Sensitive internal" not in str(exc.value.detail)
+
+    # Extraction and composition execute in the same usage scope.
+    assert [name for name, _ in calls] == ["extract", "compose"]
+    assert calls[0][1] == calls[1][1]
+
+    assert gmail.saved == []

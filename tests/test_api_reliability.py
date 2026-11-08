@@ -18,6 +18,7 @@ def isolated(monkeypatch):
         db = Path(td) / 'jobs.sqlite3'
         monkeypatch.setenv('YESTERBOX_JOBS_DB', str(db))
         monkeypatch.setenv('YESTERBOX_API_KEY', 'test-key')
+        monkeypatch.setenv('YESTERBOX_MULTIUSER', '0')
         yield db
 
 
