@@ -227,6 +227,43 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
             error_type,
         )
 
+        # Pydantic field locations and error codes only.
+        # Never log input values, exception messages, or AI output.
+        from pydantic import ValidationError
+
+        if isinstance(exc, ValidationError):
+            safe_errors = [
+                {
+                    "field": ".".join(
+                        str(part)
+                        for part in error["loc"]
+                        if isinstance(part, int)
+                        or (
+                            isinstance(part, str)
+                            and part in {
+                                "requests",
+                                "request",
+                                "kind",
+                                "status",
+                                "supporting_evidence",
+                                "owner_input_needed",
+                            }
+                        )
+                    ),
+                    "type": error["type"],
+                }
+                for error in exc.errors(
+                    include_input=False,
+                    include_context=False,
+                    include_url=False,
+                )[:10]
+            ]
+
+            logger.error(
+                "draft_preview_schema_errors=%s",
+                safe_errors,
+            )
+
         from api.quota import BudgetExceeded, BudgetConfigurationError
         if isinstance(exc, BudgetExceeded):
             raise HTTPException(429, "AI spending limit reached") from exc
