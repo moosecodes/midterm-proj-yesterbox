@@ -124,3 +124,120 @@ def test_rejects_invalid_plan(monkeypatch):
 
     with pytest.raises(ValueError):
         extract_reply_requests(EMAIL)
+
+
+def test_blank_optional_evidence_is_normalized(monkeypatch):
+    """Empty evidence is treated as null for unknown owner facts."""
+    import json
+    from types import SimpleNamespace
+    from api.reply_request_extractor import extract_reply_requests
+
+    def fake_completion(client, **kwargs):
+        return SimpleNamespace(choices=[
+            SimpleNamespace(message=SimpleNamespace(
+                content=json.dumps({
+                    "requests": [{
+                        "request": "What is your hourly rate?",
+                        "kind": "question",
+                        "status": "needs_owner_input",
+                        "supporting_evidence": "   ",
+                        "owner_input_needed": "Hourly rate",
+                    }]
+                })
+            ))
+        ])
+
+    monkeypatch.setattr("api.quota.completion", fake_completion)
+
+    plan = extract_reply_requests("What is your hourly rate?")
+
+    assert len(plan.requests) == 1
+    assert plan.requests[0].supporting_evidence is None
+    assert plan.requests[0].owner_input_needed == "Hourly rate"
+
+
+def test_blank_optional_owner_input_is_normalized(monkeypatch):
+    """Blank owner input is treated as null for supported requests."""
+    import json
+    from types import SimpleNamespace
+    from api.reply_request_extractor import extract_reply_requests
+
+    def fake_completion(client, **kwargs):
+        return SimpleNamespace(choices=[
+            SimpleNamespace(message=SimpleNamespace(
+                content=json.dumps({
+                    "requests": [{
+                        "request": "Did the sender mention Thursday?",
+                        "kind": "question",
+                        "status": "supported",
+                        "supporting_evidence": "Thursday",
+                        "owner_input_needed": "",
+                    }]
+                })
+            ))
+        ])
+
+    monkeypatch.setattr("api.quota.completion", fake_completion)
+
+    plan = extract_reply_requests("Did the sender mention Thursday?")
+
+    assert len(plan.requests) == 1
+    assert plan.requests[0].owner_input_needed is None
+
+
+def test_missing_required_owner_input_still_rejected(monkeypatch):
+    """Normalization must not fabricate missing owner information."""
+    import json
+    from types import SimpleNamespace
+    import pytest
+    from pydantic import ValidationError
+    from api.reply_request_extractor import extract_reply_requests
+
+    def fake_completion(client, **kwargs):
+        return SimpleNamespace(choices=[
+            SimpleNamespace(message=SimpleNamespace(
+                content=json.dumps({
+                    "requests": [{
+                        "request": "What is your hourly rate?",
+                        "kind": "question",
+                        "status": "needs_owner_input",
+                        "supporting_evidence": "",
+                        "owner_input_needed": "",
+                    }]
+                })
+            ))
+        ])
+
+    monkeypatch.setattr("api.quota.completion", fake_completion)
+
+    with pytest.raises(ValidationError):
+        extract_reply_requests("What is your hourly rate?")
+
+
+def test_missing_supported_evidence_still_rejected(monkeypatch):
+    """Normalization must not invent evidence for supported claims."""
+    import json
+    from types import SimpleNamespace
+    import pytest
+    from pydantic import ValidationError
+    from api.reply_request_extractor import extract_reply_requests
+
+    def fake_completion(client, **kwargs):
+        return SimpleNamespace(choices=[
+            SimpleNamespace(message=SimpleNamespace(
+                content=json.dumps({
+                    "requests": [{
+                        "request": "Did the sender mention Thursday?",
+                        "kind": "question",
+                        "status": "supported",
+                        "supporting_evidence": "",
+                        "owner_input_needed": None,
+                    }]
+                })
+            ))
+        ])
+
+    monkeypatch.setattr("api.quota.completion", fake_completion)
+
+    with pytest.raises(ValidationError):
+        extract_reply_requests("Did the sender mention Thursday?")

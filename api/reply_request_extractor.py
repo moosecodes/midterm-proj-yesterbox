@@ -73,6 +73,20 @@ def extract_reply_requests(email_text: str) -> ReplyPlan:
         raise ValueError("AI returned an empty reply plan")
 
     data = json.loads(response.choices[0].message.content)
+
+    # Normalize blank optional fields before strict validation.
+    # Never change request status or supply missing information.
+    if isinstance(data, dict) and isinstance(data.get("requests"), list):
+        for item in data["requests"]:
+            if not isinstance(item, dict):
+                continue
+
+            for field in ("supporting_evidence", "owner_input_needed"):
+                value = item.get(field)
+
+                if isinstance(value, str) and not value.strip():
+                    item[field] = None
+
     plan = ReplyPlan.model_validate(data)
 
     # Check that claimed evidence actually appears in the input.
