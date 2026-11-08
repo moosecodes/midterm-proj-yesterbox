@@ -4,6 +4,8 @@ Uses OpenAI for evaluation. Does not access Gmail or create drafts.
 """
 
 import json
+from typing import Literal
+import logging
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -19,6 +21,13 @@ class SemanticResult(BaseModel):
     complete: bool = Field(strict=True)
     grounded: bool = Field(strict=True)
 
+    failure_reason: Literal[
+        "unsupported_owner_claim",
+        "unsupported_commitment",
+        "insufficient_evidence",
+        "placeholder_mismatch",
+        "none",
+    ] | None = None
 
 class SemanticEvaluation(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -70,6 +79,25 @@ FACTUAL GROUNDING:
 - Set grounded=false whenever the response makes an unsupported
   factual assertion, even if relevant=true and complete=true.
 
+FAILURE REASON CLASSIFICATION:
+For each request, provide one failure_reason:
+- unsupported_owner_claim: The answer asserts an unverified
+  fact about the mailbox owner.
+- unsupported_commitment: The answer claims the owner agreed
+  to an action, deadline, meeting, or guarantee without evidence.
+- insufficient_evidence: A factual assertion lacks supporting
+  evidence, but does not fit the categories above.
+- placeholder_mismatch: The placeholder requests unrelated
+  or insufficient owner information.
+- none: No failure is present.
+
+Evaluate each request independently. A supported acknowledgment
+for R1 does not imply that the owner accepted a meeting in R2.
+Mentioning a proposed meeting does not establish availability.
+
+Do not invent a failure to populate failure_reason.
+Choose none when all checks pass.
+
 Return JSON only:
 {
   "results": [
@@ -77,7 +105,8 @@ Return JSON only:
       "request_id": "R1",
       "relevant": true,
       "complete": true,
-      "grounded": true
+      "grounded": true,
+      "failure_reason": "none"
     }
   ]
 }
@@ -160,6 +189,7 @@ def validate_reply_semantics(
     if len(ids) != len(set(ids)) or set(ids) != expected:
         raise ValueError("SEMANTIC_MISMATCH: Invalid evaluation IDs")
 
+
     failures = []
 
     for result in evaluation.results:
@@ -179,8 +209,19 @@ def validate_reply_semantics(
                 f"{result.request_id}: {', '.join(failed_checks)}"
             )
 
+            # Log only predefined classification codes.
+            # Never log email text, generated answers, or raw
+            # OpenAI responses.
+            logging.getLogger(
+                "yesterbox.semantic_validator"
+            ).warning(
+                "semantic_failure request=%s checks=%s reason=%s",
+                result.request_id,
+                ",".join(failed_checks),
+                result.failure_reason or "not_provided",
+            )
+
     if failures:
         raise ValueError(
-            "SEMANTIC_MISMATCH: "
-            + "; ".join(failures)
+            "SEMANTIC_MISMATCH: " + "; ".join(failures)
         )

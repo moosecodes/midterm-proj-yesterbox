@@ -266,3 +266,37 @@ def test_neutral_guarantee_placeholder_is_grounded(
     monkeypatch.setattr("api.quota.completion", fake_completion)
 
     validator.validate_reply_semantics(reply, plan)
+
+def test_semantic_failure_reason_schema():
+    """Accept known reason codes and reject unknown values."""
+    from pydantic import ValidationError
+
+    valid = validator.SemanticResult.model_validate({
+        "request_id": "R2",
+        "relevant": True,
+        "complete": True,
+        "grounded": False,
+        "failure_reason": "unsupported_commitment",
+    })
+
+    assert valid.failure_reason == "unsupported_commitment"
+    assert valid.grounded is False
+
+    # Preserve compatibility with existing evaluation responses.
+    legacy = validator.SemanticResult.model_validate({
+        "request_id": "R1",
+        "relevant": True,
+        "complete": True,
+        "grounded": True,
+    })
+
+    assert legacy.failure_reason is None
+
+    with pytest.raises(ValidationError):
+        validator.SemanticResult.model_validate({
+            "request_id": "R2",
+            "relevant": True,
+            "complete": True,
+            "grounded": False,
+            "failure_reason": "unknown_reason",
+        })
