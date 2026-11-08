@@ -315,6 +315,21 @@ def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
             )
 
         except ValueError as exc:
+            import logging
+            import re
+
+            if str(exc).startswith("SEMANTIC_MISMATCH:"):
+                safe_failures = re.findall(
+                    r"R[1-9][0-9]*: (?:relevance|completeness|grounding)"
+                    r"(?:, (?:relevance|completeness|grounding))*",
+                    str(exc),
+                )
+
+                logging.getLogger("yesterbox.reply_composer").warning(
+                    "semantic_attempt_failed attempt=%d checks=%s",
+                    attempt + 1,
+                    safe_failures[:20],
+                )
 
             # Retry only semantic validation failures.
             # Mapping errors, quality errors, and other failures
