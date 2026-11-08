@@ -206,6 +206,27 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
         if not text.strip() or len(text) > 8000:
             raise ValueError("Invalid draft text")
     except Exception as exc:
+        import logging
+        logger = logging.getLogger("yesterbox.draft_preview")
+
+        # Log only approved error categories, never exception messages,
+        # email content, message IDs, or generated draft text.
+        error_type = type(exc).__name__
+        category = "other"
+
+        if isinstance(exc, ValueError):
+            category = (
+                "semantic_validation"
+                if str(exc).startswith("SEMANTIC_MISMATCH:")
+                else "invalid_ai_output"
+            )
+
+        logger.error(
+            "draft_preview_failed category=%s error_type=%s",
+            category,
+            error_type,
+        )
+
         from api.quota import BudgetExceeded, BudgetConfigurationError
         if isinstance(exc, BudgetExceeded):
             raise HTTPException(429, "AI spending limit reached") from exc
