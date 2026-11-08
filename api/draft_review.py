@@ -227,6 +227,23 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
             error_type,
         )
 
+        # Log only predefined request IDs and validation categories.
+        # Never log original email text, AI responses, or raw exceptions.
+        if category == "semantic_validation":
+            import re
+
+            safe_failures = re.findall(
+                r"R[1-9][0-9]*: (?:relevance|completeness|grounding)"
+                r"(?:, (?:relevance|completeness|grounding))*",
+                str(exc),
+            )
+
+            if safe_failures:
+                logger.error(
+                    "draft_preview_semantic_checks=%s",
+                    safe_failures[:20],
+                )
+
         # Pydantic field locations and error codes only.
         # Never log input values, exception messages, or AI output.
         from pydantic import ValidationError
