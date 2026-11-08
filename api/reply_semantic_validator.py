@@ -46,6 +46,16 @@ For each request ID:
 
 FACTUAL GROUNDING:
 - Independently determine whether each response is grounded.
+- Distinguish mentioning a sender's requested action, deadline,
+  guarantee, or capability from affirmatively agreeing to it.
+- A neutral phrase such as "Regarding the requested two-day
+  guarantee: [CONFIRM WHETHER GUARANTEE IS POSSIBLE]" does not
+  claim that the owner can meet or guarantee the deadline.
+- If an answer explicitly asks for owner confirmation using a
+  request-specific editable placeholder, do not interpret the
+  sender's requested action as an owner commitment.
+- Reject any separate affirmative claim of capability, agreement,
+  completion, or guaranteed delivery that lacks supporting evidence.
 - A placeholder does not excuse an unsupported factual claim.
 - For needs_owner_input requests, reject affirmative statements
   asserting unknown qualifications, experience, capabilities,

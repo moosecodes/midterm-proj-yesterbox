@@ -198,3 +198,71 @@ def test_rejects_unsupported_experience_claim(monkeypatch, plan):
 
     with pytest.raises(ValueError, match="SEMANTIC_MISMATCH"):
         validator.validate_reply_semantics(reply, plan)
+
+
+def test_neutral_guarantee_placeholder_is_grounded(
+    monkeypatch,
+):
+    """Mentioning a requested guarantee is not agreeing to it.
+
+    Verifies the evaluator receives the clarification and that
+    the normal mapping and semantic validation paths remain active.
+    """
+    plan = ReplyPlan.model_validate({
+        "requests": [
+            {
+                "request": (
+                    "Can you guarantee completion of a third-party "
+                    "API integration within two days?"
+                ),
+                "kind": "question",
+                "status": "needs_owner_input",
+                "owner_input_needed": (
+                    "Confirm whether the two-day completion "
+                    "guarantee can be made"
+                ),
+            }
+        ]
+    })
+
+    reply = StructuredReply(answers=[
+        ReplyAnswer(
+            request_id="R1",
+            text=(
+                "Regarding the requested two-day integration "
+                "guarantee: "
+                "[CONFIRM WHETHER GUARANTEE IS POSSIBLE]."
+            ),
+            placeholder="[CONFIRM WHETHER GUARANTEE IS POSSIBLE]",
+        ),
+    ])
+
+    def fake_completion(client, **kwargs):
+        prompt = kwargs["messages"][0]["content"]
+
+        assert "Distinguish mentioning" in prompt
+        assert "affirmatively agreeing" in prompt
+        assert "Reject any separate affirmative claim" in prompt
+
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps({
+                            "results": [
+                                {
+                                    "request_id": "R1",
+                                    "relevant": True,
+                                    "complete": True,
+                                    "grounded": True,
+                                }
+                            ]
+                        })
+                    )
+                )
+            ]
+        )
+
+    monkeypatch.setattr("api.quota.completion", fake_completion)
+
+    validator.validate_reply_semantics(reply, plan)
