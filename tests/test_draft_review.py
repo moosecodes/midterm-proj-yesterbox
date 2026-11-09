@@ -454,3 +454,104 @@ def test_preview_regeneration_with_existing_gmail_draft_does_not_allow_duplicate
         )
     assert exc.value.status_code == 409
     assert gmail.saved == []
+
+class GmailWithThreadHistory(Gmail):
+    """Simulate the metadata returned by Gmail threads.get()."""
+
+    def __init__(self, thread_messages):
+        super().__init__()
+        self.thread_messages = thread_messages
+
+    def get(self, **kwargs):
+        if kwargs.get("format") == "metadata":
+            return Operation({"messages": self.thread_messages})
+        return super().get(**kwargs)
+
+
+def test_newer_gmail_draft_does_not_block_regeneration_or_allow_duplicate_save(monkeypatch):
+    """A saved draft is newer in the thread, but is not a received reply."""
+    from api import reply_composer, reply_request_extractor
+    from api.reply_planning import ReplyPlan
+
+    gmail = GmailWithThreadHistory([
+        {"id": "18abcdef0123456", "internalDate": "100", "labelIds": ["INBOX"]},
+        {"id": "18abcdef0123499", "internalDate": "200", "labelIds": ["DRAFT"]},
+    ])
+    gmail.drafts_data = [{"id": "draft-1", "message": {"threadId": "thread1"}}]
+    monkeypatch.setattr(dr, "require_csrf", lambda _request: None)
+    monkeypatch.setattr(dr, "_throttle_preview", lambda _user: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda _user: gmail)
+    monkeypatch.setattr(dr, "_body_text", lambda _payload: "Please confirm receipt.")
+    monkeypatch.setattr(
+        reply_request_extractor, "extract_reply_requests",
+        lambda _text: ReplyPlan(requests=[]),
+    )
+    preview_count = []
+
+    def compose(_text, _plan):
+        preview_count.append(True)
+        return f"Unsaved preview {len(preview_count)}"
+
+    monkeypatch.setattr(reply_composer, "compose_structured_reply", compose)
+
+    user_id = "draft-history-user"
+    operation = dr.draft_ledger.reserve(user_id, "thread1", "18abcdef0123456")
+    dr.draft_ledger.mark_saved(user_id, "thread1", operation, "draft-1")
+    before = dr.draft_ledger.get(user_id, "thread1")
+
+    first = dr.preview_draft(
+        dr.PreviewRequest(message_id="18abcdef0123456"), SimpleNamespace(), user_id,
+    )
+    second = dr.preview_draft(
+        dr.PreviewRequest(message_id="18abcdef0123456"), SimpleNamespace(), user_id,
+    )
+    assert (first["body"], second["body"]) == (
+        "Unsaved preview 1", "Unsaved preview 2"
+    )
+    assert not first["saved"] and not second["saved"]
+    assert dr.draft_ledger.get(user_id, "thread1") == before
+    assert gmail.saved == []
+
+    # The save path must continue to reject attempts to create a second draft.
+    with pytest.raises(HTTPException) as exc:
+        dr.save_draft(
+            dr.SaveRequest(
+                message_id="18abcdef0123456", body=second["body"], approved=True
+            ),
+            SimpleNamespace(), user_id,
+        )
+    assert exc.value.status_code == 409
+    assert gmail.saved == []
+
+
+@pytest.mark.parametrize("newer_label", ["INBOX", "SENT"])
+def test_real_newer_non_draft_message_still_blocks_old_reply(newer_label):
+    gmail = GmailWithThreadHistory([
+        {"id": "18abcdef0123456", "internalDate": "100", "labelIds": ["INBOX"]},
+        {"id": "18abcdef0123499", "internalDate": "200", "labelIds": [newer_label]},
+    ])
+    with pytest.raises(HTTPException) as exc:
+        dr._reply_context(gmail, "18abcdef0123456")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "A newer message exists in this conversation"
+
+
+def test_missing_thread_chronology_fails_closed():
+    gmail = GmailWithThreadHistory([
+        {"id": "18abcdef0123456", "labelIds": ["INBOX"]},
+        {"id": "18abcdef0123499", "internalDate": "200", "labelIds": ["DRAFT"]},
+    ])
+    with pytest.raises(HTTPException) as exc:
+        dr._reply_context(gmail, "18abcdef0123456")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "Unable to verify conversation chronology"
+
+
+def test_only_draft_messages_in_thread_fails_closed():
+    gmail = GmailWithThreadHistory([
+        {"id": "18abcdef0123499", "internalDate": "200", "labelIds": ["DRAFT"]},
+    ])
+    with pytest.raises(HTTPException) as exc:
+        dr._reply_context(gmail, "18abcdef0123456")
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "Unable to verify conversation chronology"

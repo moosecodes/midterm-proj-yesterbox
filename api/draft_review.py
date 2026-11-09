@@ -85,7 +85,23 @@ def _reply_context(service, message_id):
         raise HTTPException(409, "Message has no conversation thread")
     thread = _gmail(service, service.users().threads().get(userId="me", id=thread_id, format="metadata"))
     messages = thread.get("messages", [])
-    if not messages or max(messages, key=lambda m: int(m.get("internalDate", 0))).get("id") != message_id:
+    # Gmail includes unsent draft messages in thread history. A newer draft
+    # must not make the incoming message stale for read-only reply previews.
+    # Still reject replies to genuinely older (non-draft) messages, including
+    # when validating a save. Missing chronology fails closed.
+    non_drafts = [
+        message for message in messages
+        if "DRAFT" not in (message.get("labelIds") or [])
+    ]
+    if not non_drafts or not any(
+        message.get("id") == message_id for message in non_drafts
+    ):
+        raise HTTPException(409, "Unable to verify conversation chronology")
+    try:
+        newest = max(non_drafts, key=lambda message: int(message["internalDate"]))
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(409, "Unable to verify conversation chronology") from None
+    if newest.get("id") != message_id:
         raise HTTPException(409, "A newer message exists in this conversation")
     from_address = parseaddr(_header(original, "From"))[1].lower()
     recipient = parseaddr(_header(original, "Reply-To") or _header(original, "From"))[1].lower()
