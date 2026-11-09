@@ -268,6 +268,19 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
                         )
                     ),
                     "type": error["type"],
+                    "reason": next(
+                        (
+                            code
+                            for code in (
+                                "PLAN_SUPPORTED_MISSING_EVIDENCE",
+                                "PLAN_SUPPORTED_HAS_OWNER_INPUT",
+                                "PLAN_OWNER_INPUT_MISSING",
+                                "PLAN_OWNER_INPUT_HAS_EVIDENCE",
+                            )
+                            if code in str(error.get("msg", ""))
+                        ),
+                        "unknown",
+                    ),
                 }
                 for error in exc.errors(
                     include_input=False,

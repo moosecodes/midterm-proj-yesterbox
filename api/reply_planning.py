@@ -30,16 +30,14 @@ class ReplyRequest(BaseModel):
     def validate_evidence(self):
         if self.status == "supported":
             if not self.supporting_evidence:
-                raise ValueError("Supported requests require evidence")
+                raise ValueError("PLAN_SUPPORTED_MISSING_EVIDENCE")
             if self.owner_input_needed is not None:
-                raise ValueError("Supported requests cannot require owner input")
+                raise ValueError("PLAN_SUPPORTED_HAS_OWNER_INPUT")
         else:
             if not self.owner_input_needed:
-                raise ValueError("Unknown answers require an owner input description")
+                raise ValueError("PLAN_OWNER_INPUT_MISSING")
             if self.supporting_evidence is not None:
-                raise ValueError(
-                    "Requests needing owner input cannot claim supporting evidence"
-                )
+                raise ValueError("PLAN_OWNER_INPUT_HAS_EVIDENCE")
         return self
 
 
