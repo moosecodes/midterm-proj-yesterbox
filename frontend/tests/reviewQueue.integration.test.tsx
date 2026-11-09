@@ -137,3 +137,32 @@ describe('ReviewQueue integration — draft safety', () => {
     expect(mocks.saveDraft).toHaveBeenCalledOnce()
   })
 })
+
+describe('ReviewQueue integration — preview regeneration with existing approvals', () => {
+  it.each(['saved', 'pending', 'uncertain'] as const)(
+    'permits fresh previews with %s approval while keeping Gmail save disabled',
+    async status => {
+      mocks.draftHistory.mockResolvedValue({ approvals: [{
+        thread_id: 'thread-1', message_id: 'email-a', status,
+        draft_id: status === 'saved' ? 'draft-1' : null,
+        approved_at: 1762500000, updated_at: 1762500000,
+      }] })
+      mocks.previewDraft
+        .mockResolvedValueOnce(draft('email-a', 'First unsaved preview'))
+        .mockResolvedValueOnce(draft('email-a', 'Second unsaved preview'))
+      mount()
+      selectEmail('Approval request A')
+      await screen.findByText(/You can generate a fresh preview/)
+
+      generate()
+      expect(await screen.findByDisplayValue('First unsaved preview')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /Approve & save to Gmail Drafts/ })).toBeNull()
+      generate()
+      expect(await screen.findByDisplayValue('Second unsaved preview')).toBeTruthy()
+      expect(screen.queryByDisplayValue('First unsaved preview')).toBeNull()
+      expect(mocks.previewDraft).toHaveBeenCalledTimes(2)
+      expect(mocks.saveDraft).not.toHaveBeenCalled()
+      expect(screen.getByText(/this (new )?preview is not saved/)).toBeTruthy()
+    },
+  )
+})

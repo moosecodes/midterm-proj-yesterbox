@@ -60,7 +60,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   }, [selected])
 
   async function generateReply() {
-    if (!selectedItem || generating || saving || approval) return
+    if (!selectedItem || generating || saving) return
     const messageId = selectedItem.message.message_id
     const requestId = draftSafetyRef.current.beginPreview(messageId)
     if (requestId === null) return
@@ -149,8 +149,8 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
           <div className="draft-workspace">
             <h4>AI reply draft</h4>
             <p>Generate a suggestion, review and edit it, then explicitly approve saving a Gmail draft. Nothing is sent.</p>
-            {approval && <p className="draft-notice">{approval.status === 'saved' ? 'An approved Gmail draft was already recorded for this conversation. Check Gmail Drafts.' : 'This conversation has an in-progress or uncertain approval. Check Gmail Drafts before attempting another save; duplicates are blocked.'}</p>}
-            {!saved && !approval && <button type="button" className="outline-button" onClick={() => void generateReply()} disabled={generating || saving}>
+            {approval && <p className="draft-notice">{approval.status === 'saved' ? 'A previous Gmail draft was saved for this message. You can generate a fresh preview, but saving another draft is blocked. Check Gmail Drafts.' : 'A prior draft approval is pending or uncertain. You can generate a fresh preview, but saving another draft is blocked until it is reviewed. Check Gmail Drafts.'}</p>}
+            {!saved && <button type="button" className="outline-button" onClick={() => void generateReply()} disabled={generating || saving}>
               <Sparkles size={16}/>{generating ? 'Generating…' : reply ? 'Regenerate suggested reply' : 'Generate suggested reply'}
             </button>}
             {reply && <div className="draft-editor">
@@ -158,7 +158,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
               <label htmlFor="draft-body">Reply body — editable</label>
               <textarea id="draft-body" value={reply} maxLength={8000} rows={9} disabled={saved || saving} onChange={e => setReply(e.target.value)}/>
               <div className="draft-actions"><small>{reply.length}/8000 characters</small>
-                {saved || approval?.status === 'saved' ? <span className="draft-saved"><CheckCircle2 size={17}/> Saved to Gmail Drafts; not sent</span> : approval ? <span>Approval already recorded</span> :
+                {saved ? <span className="draft-saved"><CheckCircle2 size={17}/> Saved to Gmail Drafts; not sent</span> : approval?.status === 'saved' ? <span>Existing Gmail draft recorded; this new preview is not saved</span> : approval ? <span>Existing approval blocks saving; this preview is not saved</span> :
                 <button type="button" className="primary-button" onClick={() => void saveReply()} disabled={!reply.trim() || saving || generating}><Save size={16}/>{saving ? 'Saving…' : 'Approve & save to Gmail Drafts'}</button>}
               </div>
             </div>}

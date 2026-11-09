@@ -183,8 +183,10 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
     _throttle_preview(user_id)
     service = user_gmail_service(user_id)
     context = _reply_context(service, payload.message_id)
-    _allow_new_message_approval(user_id, context)
-    _no_draft_in_thread(service, context["thread_id"])
+    # A preview is read-only: no Gmail draft or approval ledger entry is created.
+    # Prior saved/pending/uncertain approvals and existing Gmail drafts must not
+    # prevent regenerating text. Keep those checks in save_draft(), where they
+    # protect the non-idempotent Gmail drafts.create operation.
     # Do not import the legacy CLI Gmail singleton. Only the AI helper is used.
     try:
         from api.reply_request_extractor import extract_reply_requests

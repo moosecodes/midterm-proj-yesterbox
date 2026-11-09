@@ -370,3 +370,87 @@ def test_preview_composer_budget_failure(
     assert calls[0][1] == calls[1][1]
 
     assert gmail.saved == []
+
+
+@pytest.mark.parametrize("approval_status", ["pending", "uncertain", "saved"])
+def test_preview_regeneration_allowed_with_prior_approval_but_save_still_blocked(
+    monkeypatch, approval_status
+):
+    """Read-only previews never consume/clear a durable save reservation."""
+    from api import reply_composer, reply_request_extractor
+    from api.reply_planning import ReplyPlan
+
+    gmail = Gmail()
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
+    monkeypatch.setattr(dr, "_body_text", lambda payload: "Please confirm receipt.")
+    monkeypatch.setattr(
+        reply_request_extractor, "extract_reply_requests",
+        lambda _email_text: ReplyPlan(requests=[]),
+    )
+    calls = []
+
+    def compose(_email_text, _plan):
+        calls.append(True)
+        return f"Fresh preview {len(calls)}"
+
+    monkeypatch.setattr(reply_composer, "compose_structured_reply", compose)
+    user_id = f"preview-{approval_status}"
+    operation = dr.draft_ledger.reserve(user_id, "thread1", "18abcdef0123456")
+    if approval_status == "saved":
+        dr.draft_ledger.mark_saved(user_id, "thread1", operation, "draft-previous")
+    elif approval_status == "uncertain":
+        dr.draft_ledger.mark_uncertain(user_id, "thread1", operation)
+
+    before = dr.draft_ledger.approvals_in_thread(user_id, "thread1")
+    first = dr.preview_draft(dr.PreviewRequest(message_id="18abcdef0123456"), SimpleNamespace(), user_id)
+    second = dr.preview_draft(dr.PreviewRequest(message_id="18abcdef0123456"), SimpleNamespace(), user_id)
+    assert [first["body"], second["body"]] == ["Fresh preview 1", "Fresh preview 2"]
+    assert first["saved"] is False and second["saved"] is False
+    assert gmail.saved == []
+    assert dr.draft_ledger.approvals_in_thread(user_id, "thread1") == before
+
+    # Even after repeated previews, approval reservations must still prevent
+    # duplicate Gmail drafts (including pending or uncertain save outcomes).
+    with pytest.raises(HTTPException) as exc:
+        dr.save_draft(
+            dr.SaveRequest(message_id="18abcdef0123456", body=second["body"], approved=True),
+            SimpleNamespace(), user_id,
+        )
+    assert exc.value.status_code == 409
+    assert gmail.saved == []
+
+
+def test_preview_regeneration_with_existing_gmail_draft_does_not_allow_duplicate_save(monkeypatch):
+    """An existing Gmail draft is a save-time conflict, not a preview conflict."""
+    from api import reply_composer, reply_request_extractor
+    from api.reply_planning import ReplyPlan
+
+    gmail = Gmail()
+    gmail.drafts_data = [{"id": "draft-existing", "message": {"threadId": "thread1"}}]
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
+    monkeypatch.setattr(dr, "_body_text", lambda payload: "Please reply.")
+    monkeypatch.setattr(
+        reply_request_extractor, "extract_reply_requests",
+        lambda _email_text: ReplyPlan(requests=[]),
+    )
+    monkeypatch.setattr(
+        reply_composer, "compose_structured_reply",
+        lambda _email_text, _plan: "New read-only AI suggestion",
+    )
+
+    user_id = "preview-with-gmail-draft"
+    result = dr.preview_draft(dr.PreviewRequest(message_id="18abcdef0123456"), SimpleNamespace(), user_id)
+    assert result["body"] == "New read-only AI suggestion"
+    assert result["saved"] is False
+    assert dr.draft_ledger.approvals_in_thread(user_id, "thread1") == []
+    with pytest.raises(HTTPException) as exc:
+        dr.save_draft(
+            dr.SaveRequest(message_id="18abcdef0123456", body=result["body"], approved=True),
+            SimpleNamespace(), user_id,
+        )
+    assert exc.value.status_code == 409
+    assert gmail.saved == []
