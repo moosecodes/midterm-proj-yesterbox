@@ -178,6 +178,15 @@ MISSING OWNER INFORMATION:
 - Keep the wording natural without turning unknown facts into
   statements that appear verified.
 
+RECEIPT ACKNOWLEDGMENTS:
+- When a request asks only to confirm receipt of the current
+  email, answer with a simple acknowledgment.
+- Prefer exactly: "Thank you for your email. I confirm receipt."
+- Do not claim to have reviewed attachments, completed work,
+  accepted a meeting, or agreed to project terms.
+- A receipt acknowledgment is not acceptance of other requests.
+- For a supported receipt request, set placeholder to null.
+
 SUPPORTED REQUESTS:
 - Address them using their supporting evidence.
 - Set placeholder to null.
@@ -227,6 +236,9 @@ CORRECTION REQUIREMENTS:
   not merely qualify it.
 - Do not claim an action has been taken or agreed to unless
   supporting evidence establishes that fact.
+- For simple receipt-confirmation requests, use:
+  "Thank you for your email. I confirm receipt."
+- Do not imply that acknowledgment accepts any other request.
 - Preserve every request ID.
 - Preserve the required JSON schema.
 - Generate the complete reply, not a partial correction.
