@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   gmailDrafts: vi.fn(),
   previewDraft: vi.fn(),
   saveDraft: vi.fn(),
+  updateDraft: vi.fn(),
+  localDraft: vi.fn(),
+  editLocalDraft: vi.fn(),
 }))
 vi.mock('../src/api', () => ({ api: mocks }))
 
@@ -35,7 +38,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 const draft = (message_id: string, body = `Response for ${message_id}`) => ({
-  message_id, body, to: 'recipient@example.test', subject: 'Re: Request', saved: false as const,
+  message_id, body, to: 'recipient@example.test', subject: 'Re: Request', saved: false as const, revision: 1, stale_conversation: false,
 })
 function mount() {
   const onInbox = vi.fn()
@@ -59,6 +62,9 @@ beforeEach(() => {
   mocks.gmailDrafts.mockResolvedValue({ drafts: [], next_page_available: false })
   mocks.previewDraft.mockImplementation(async (id: string) => draft(id))
   mocks.saveDraft.mockResolvedValue({ saved: true, draft_id: 'draft-1', thread_id: 'thread-1', sent: false })
+  mocks.updateDraft.mockResolvedValue({ saved: true, draft_id: 'draft-1', thread_id: 'thread-1', sent: false, updated: true })
+  mocks.localDraft.mockResolvedValue(null)
+  mocks.editLocalDraft.mockImplementation(async (message_id: string, _body: string, expectedRevision: number) => ({ message_id, revision: expectedRevision + 1, saved_locally: true }))
   vi.stubGlobal('confirm', vi.fn(() => true))
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks() })
@@ -110,12 +116,14 @@ describe('ReviewQueue integration — draft safety', () => {
     generate()
     const editor = await screen.findByRole('textbox', { name: /Reply body/ })
     fireEvent.change(editor, { target: { value: 'Reviewed and edited reply' } })
+    await waitFor(() => expect(mocks.editLocalDraft).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByRole('button', { name: /Approve & save to Gmail Drafts/ }).hasAttribute('disabled')).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: /Approve & save to Gmail Drafts/ }))
     expect(confirmation).toHaveBeenCalledOnce()
     expect(mocks.saveDraft).not.toHaveBeenCalled()
     confirmation.mockReturnValue(true)
     fireEvent.click(screen.getByRole('button', { name: /Approve & save to Gmail Drafts/ }))
-    await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalledWith('email-a', 'Reviewed and edited reply'))
+    await waitFor(() => expect(mocks.saveDraft).toHaveBeenCalledWith('email-a', 'Reviewed and edited reply', 2))
     expect(await screen.findByText(/Saved to Gmail Drafts; not sent/)).toBeTruthy()
   })
 
@@ -140,7 +148,7 @@ describe('ReviewQueue integration — draft safety', () => {
 
 describe('ReviewQueue integration — preview regeneration with existing approvals', () => {
   it.each(['saved', 'pending', 'uncertain'] as const)(
-    'permits fresh previews with %s approval while keeping Gmail save disabled',
+    'permits fresh previews with %s approval while preserving draft safety',
     async status => {
       mocks.draftHistory.mockResolvedValue({ approvals: [{
         thread_id: 'thread-1', message_id: 'email-a', status,
@@ -152,17 +160,88 @@ describe('ReviewQueue integration — preview regeneration with existing approva
         .mockResolvedValueOnce(draft('email-a', 'Second unsaved preview'))
       mount()
       selectEmail('Approval request A')
-      await screen.findByText(/You can generate a fresh preview/)
+      await screen.findByText(/A Gmail draft already exists|A previous Gmail draft operation is pending or uncertain/)
 
       generate()
       expect(await screen.findByDisplayValue('First unsaved preview')).toBeTruthy()
-      expect(screen.queryByRole('button', { name: /Approve & save to Gmail Drafts/ })).toBeNull()
+      if (status !== 'saved') expect(screen.queryByRole('button', { name: /Approve & update Gmail draft/ })).toBeNull()
       generate()
       expect(await screen.findByDisplayValue('Second unsaved preview')).toBeTruthy()
       expect(screen.queryByDisplayValue('First unsaved preview')).toBeNull()
       expect(mocks.previewDraft).toHaveBeenCalledTimes(2)
       expect(mocks.saveDraft).not.toHaveBeenCalled()
-      expect(screen.getByText(/this (new )?preview is not saved/)).toBeTruthy()
+      if (status === 'saved') expect(screen.getByRole('button', { name: /Approve & update Gmail draft/ })).toBeTruthy()
+      else expect(screen.getByText(/Gmail draft action pending review/)).toBeTruthy()
     },
   )
+})
+
+
+describe('ReviewQueue integration — old conversation preview', () => {
+  it('warns and never offers save for a stale conversation preview', async () => {
+    mocks.previewDraft.mockResolvedValue({ ...draft('email-a', 'Older message suggestion'), stale_conversation: true })
+    mount()
+    selectEmail('Approval request A')
+    generate()
+    expect(await screen.findByDisplayValue('Older message suggestion')).toBeTruthy()
+    expect(screen.getByText(/A newer message exists in this conversation/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Approve & save to Gmail Drafts/ })).toBeNull()
+    expect(mocks.saveDraft).not.toHaveBeenCalled()
+  })
+
+  it('resets stale warning when moving to a current message', async () => {
+    mocks.previewDraft.mockImplementation(async (id: string) => ({
+      ...draft(id), stale_conversation: id === 'email-a',
+    }))
+    mount()
+    selectEmail('Approval request A')
+    generate()
+    expect(await screen.findByText(/A newer message exists in this conversation/)).toBeTruthy()
+    selectEmail('Approval request B')
+    expect(screen.queryByText(/A newer message exists in this conversation/)).toBeNull()
+    generate()
+    expect(await screen.findByDisplayValue('Response for email-b')).toBeTruthy()
+    expect(screen.queryByText(/A newer message exists in this conversation/)).toBeNull()
+    expect(screen.getByRole('button', { name: /Approve & save to Gmail Drafts/ })).toBeTruthy()
+  })
+})
+
+
+describe('ReviewQueue integration — persistent working draft', () => {
+  it('keeps the existing local working reply when regeneration fails', async () => {
+    mocks.localDraft.mockResolvedValue({ ...draft('email-a', 'My current working reply'), synced: false, revision: 4, updated_at: 1762500000 })
+    mocks.previewDraft.mockRejectedValueOnce(new Error('Temporary model failure'))
+    mount()
+    selectEmail('Approval request A')
+    expect(await screen.findByDisplayValue('My current working reply')).toBeTruthy()
+    generate()
+    expect(await screen.findByText('Temporary model failure')).toBeTruthy()
+    expect(screen.getByDisplayValue('My current working reply')).toBeTruthy()
+    expect(mocks.editLocalDraft).not.toHaveBeenCalled()
+  })
+
+  it('restores the single local working reply after selecting the message again', async () => {
+    mocks.localDraft.mockResolvedValue({ ...draft('email-a', 'Persisted locally'), synced: false, revision: 3, updated_at: 1762500000 })
+    mount()
+    selectEmail('Approval request A')
+    expect(await screen.findByDisplayValue('Persisted locally')).toBeTruthy()
+    selectEmail('Approval request B')
+    selectEmail('Approval request A')
+    expect(await screen.findByDisplayValue('Persisted locally')).toBeTruthy()
+    expect(mocks.previewDraft).not.toHaveBeenCalled()
+  })
+
+  it('replaces the existing Gmail draft explicitly, never creating a second draft', async () => {
+    mocks.draftHistory.mockResolvedValue({ approvals: [{
+      thread_id: 'thread-1', message_id: 'email-a', status: 'saved',
+      draft_id: 'draft-1', approved_at: 1762500000, updated_at: 1762500000,
+    }] })
+    mount()
+    selectEmail('Approval request A')
+    generate()
+    expect(await screen.findByRole('button', { name: /Approve & update Gmail draft/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Approve & update Gmail draft/ }))
+    await waitFor(() => expect(mocks.updateDraft).toHaveBeenCalledWith('email-a', 'Response for email-a', 1))
+    expect(mocks.saveDraft).not.toHaveBeenCalled()
+  })
 })

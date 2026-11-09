@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from cryptography.fernet import Fernet
 from api import draft_review as dr
 
 
@@ -13,6 +14,7 @@ from api import draft_review as dr
 def isolated_draft_ledger(monkeypatch, tmp_path):
     # Do not let offline mocked Gmail calls write to the real app approval DB.
     monkeypatch.setenv("YESTERBOX_DRAFT_LEDGER_DB", str(tmp_path / "test_draft_ledger.sqlite3"))
+    monkeypatch.setenv("YESTERBOX_TOKEN_ENCRYPTION_KEY", Fernet.generate_key().decode())
 
 
 class Operation:

@@ -17,7 +17,7 @@ from googleapiclient.errors import HttpError
 from api.tenant import current_user, user_gmail_service
 from api.web_auth import require_csrf
 from api.message_detail import _body_text
-from api import draft_ledger
+from api import draft_ledger, local_drafts
 
 router = APIRouter(prefix="/api/v2", tags=["draft-review"])
 _ID = re.compile(r"^[a-fA-F0-9]{8,32}$")
@@ -35,6 +35,12 @@ class SaveRequest(BaseModel):
     message_id: str
     body: str = Field(min_length=1, max_length=8000)
     approved: bool = False
+    revision: int | None = Field(default=None, ge=1)
+
+
+class LocalEditRequest(BaseModel):
+    body: str = Field(max_length=8000)
+    expected_revision: int = Field(ge=1)
 
 
 def _header(message, name):
@@ -123,6 +129,7 @@ def _reply_context(service, message_id):
         "message_id": message_id, "thread_id": thread_id, "to": recipient,
         "account": account, "subject": subject, "rfc_id": rfc_id,
         "references": _header(original, "References"), "thread_messages": messages,
+        "stale_conversation": False,
         "body": _body_text(original.get("payload") or {})[:8000],
     }
 
@@ -318,7 +325,56 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
         if isinstance(exc, BudgetConfigurationError):
             raise HTTPException(503, "AI spending limits unavailable") from exc
         raise HTTPException(502, "Unable to generate reply preview") from exc
-    return {"message_id": payload.message_id, "to": context["to"], "subject": _reply_subject(context["subject"]), "body": text.strip(), "saved": False}
+    # One encrypted working copy per account+message, replaced by successful
+    # regeneration. A failed generation preserves the previous working copy.
+    try:
+        revision = local_drafts.replace_generated(
+            user_id, payload.message_id, context["to"],
+            _reply_subject(context["subject"]), text.strip(),
+            context["stale_conversation"],
+        )
+    except Exception as exc:
+        raise HTTPException(503, "Unable to persist working reply; no Gmail draft created") from exc
+    return {
+        "message_id": payload.message_id,
+        "to": context["to"],
+        "subject": _reply_subject(context["subject"]),
+        "body": text.strip(),
+        "saved": False,
+        "synced": False,
+        "revision": revision,
+        "stale_conversation": context["stale_conversation"],
+    }
+
+
+@router.get("/drafts/local/{message_id}")
+def get_working_draft(message_id: str, user_id: str = Depends(current_user)):
+    if not _ID.fullmatch(message_id):
+        raise HTTPException(404, "Working reply not found")
+    try:
+        record = local_drafts.load(user_id, message_id)
+    except Exception as exc:
+        raise HTTPException(503, "Unable to read working reply") from exc
+    if record is None:
+        raise HTTPException(404, "Working reply not found")
+    return record
+
+
+@router.put("/drafts/local/{message_id}")
+def edit_working_draft(message_id: str, payload: LocalEditRequest,
+                       request: Request, user_id: str = Depends(current_user)):
+    require_csrf(request)
+    if not _ID.fullmatch(message_id):
+        raise HTTPException(404, "Working reply not found")
+    try:
+        revision = local_drafts.update_body(
+            user_id, message_id, payload.body, payload.expected_revision
+        )
+    except local_drafts.RevisionConflict as exc:
+        raise HTTPException(409, "Working reply changed; reopen the message") from exc
+    except Exception as exc:
+        raise HTTPException(503, "Unable to save working reply") from exc
+    return {"message_id": message_id, "revision": revision, "saved_locally": True}
 
 
 def _reply_subject(subject):
@@ -332,6 +388,13 @@ def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(cu
         raise HTTPException(400, "Explicit approval is required")
     if not payload.body.strip():
         raise HTTPException(422, "Draft body must not be empty")
+    if payload.revision is not None:
+        try:
+            local = local_drafts.load(user_id, payload.message_id)
+        except Exception as exc:
+            raise HTTPException(503, "Unable to verify working reply") from exc
+        if local is None or local['revision'] != payload.revision or local['body'] != payload.body:
+            raise HTTPException(409, "Working reply changed; reload before saving")
     service = user_gmail_service(user_id)
     # Lock is account+message scoped, and only held around Gmail recheck+write.
     lock_id = (user_id, payload.message_id)
@@ -367,7 +430,118 @@ def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(cu
             # Preserve reservation instead of risking a duplicate on retry.
             draft_ledger.mark_uncertain(user_id, context["thread_id"], operation)
             raise HTTPException(502, "Draft outcome uncertain; check Gmail Drafts before taking further action") from exc
+    if payload.revision is not None:
+        try:
+            local_drafts.mark_synced(user_id, payload.message_id, payload.revision)
+        except Exception:
+            # Gmail succeeded; never convert local metadata failure into a
+            # misleading Gmail-write error or attempt another Gmail write.
+            pass
     return {"saved": True, "draft_id": draft_id, "thread_id": context["thread_id"], "sent": False}
+
+
+@router.post("/drafts/update")
+def update_saved_draft(payload: SaveRequest, request: Request,
+                       user_id: str = Depends(current_user)):
+    """Replace the ONE existing Yesterbox-approved Gmail draft, never create/send.
+
+    No automatic retries. If Google acknowledges the update ambiguously,
+    preserve a locked uncertain status for manual reconciliation.
+    """
+    require_csrf(request)
+    if payload.approved is not True or not payload.body.strip():
+        raise HTTPException(400, "Explicit approval and nonempty draft body required")
+    if payload.revision is None:
+        raise HTTPException(422, "A current working-reply revision is required")
+    # Reject old edits and stale browser tabs before touching Gmail.
+    try:
+        local = local_drafts.load(user_id, payload.message_id)
+    except Exception as exc:
+        raise HTTPException(503, "Unable to verify working reply") from exc
+    if (local is None or local['revision'] != payload.revision
+            or local['body'] != payload.body):
+        raise HTTPException(409, "Working reply changed; reload before saving")
+
+    service = user_gmail_service(user_id)
+    context = _reply_context(service, payload.message_id)
+    # Lock by conversation across API threads; persistent ledger protects
+    # across processes. Same-message updates cannot bypass that ledger.
+    key = (user_id, context['thread_id'])
+    with _locks_guard:
+        lock = _locks.setdefault(key, threading.Lock())
+    with lock:
+        records = draft_ledger.approvals_in_thread(user_id, context['thread_id'])
+        matches = [a for a in records if a['message_id'] == payload.message_id]
+        if (len(matches) != 1 or len(records) != 1
+                or matches[0]['status'] != 'saved'
+                or not matches[0]['draft_id']):
+            raise HTTPException(409, "Existing Gmail draft is not eligible for replacement")
+        draft_id = matches[0]['draft_id']
+        # Verify the exact Gmail draft and prohibit overwriting any unrelated
+        # draft in the same thread. Never infer ownership from the thread alone.
+        existing = _gmail(service, service.users().drafts().get(userId='me', id=draft_id, format='full'))
+        if (existing.get('id') != draft_id
+                or (existing.get('message') or {}).get('threadId') != context['thread_id']):
+            raise HTTPException(409, "Recorded Gmail draft no longer matches this conversation")
+        token = None
+        seen_tokens = set()
+        found = set()
+        for _ in range(100):
+            params = {'userId': 'me', 'maxResults': 100}
+            if token: params['pageToken'] = token
+            page = _gmail(service, service.users().drafts().list(**params))
+            for draft in page.get('drafts', []):
+                if (draft.get('message') or {}).get('threadId') == context['thread_id']:
+                    found.add(draft.get('id'))
+            token = page.get('nextPageToken')
+            if not token: break
+            if token in seen_tokens or not isinstance(token, str):
+                raise HTTPException(503, "Unable to verify Gmail draft list")
+            seen_tokens.add(token)
+        else:
+            raise HTTPException(503, "Unable to verify Gmail draft list")
+        if found != {draft_id}:
+            raise HTTPException(409, "Unexpected Gmail drafts exist in this conversation")
+
+        email = EmailMessage()
+        email['From'] = context['account']
+        email['To'] = context['to']
+        email['Subject'] = _reply_subject(context['subject'])
+        email['In-Reply-To'] = context['rfc_id']
+        ref = context['references'].strip()
+        email['References'] = (
+            f"{ref} {context['rfc_id']}".strip()
+            if ref and '\r' not in ref and '\n' not in ref else context['rfc_id']
+        )
+        email.set_content(payload.body.strip())
+        raw = base64.urlsafe_b64encode(email.as_bytes()).decode('ascii')
+
+        operation = draft_ledger.reserve_update(
+            user_id, context['thread_id'], payload.message_id, draft_id
+        )
+        if operation is None:
+            raise HTTPException(409, "Gmail draft update is already pending or blocked")
+        try:
+            # Exactly one update attempt. Do not auto-retry unknown writes.
+            updated = service.users().drafts().update(
+                userId='me', id=draft_id,
+                body={'message': {'raw': raw, 'threadId': context['thread_id']}}
+            ).execute(num_retries=0)
+            if updated.get('id') != draft_id:
+                raise RuntimeError('Gmail did not confirm the recorded draft ID')
+            draft_ledger.mark_saved(user_id, context['thread_id'], operation, draft_id)
+        except Exception as exc:
+            draft_ledger.mark_uncertain(user_id, context['thread_id'], operation)
+            raise HTTPException(
+                502, "Gmail draft update outcome uncertain; inspect Gmail Drafts"
+            ) from exc
+
+    try:
+        local_drafts.mark_synced(user_id, payload.message_id, payload.revision)
+    except Exception:
+        pass
+    return {'saved': True, 'updated': True, 'draft_id': draft_id,
+            'thread_id': context['thread_id'], 'sent': False}
 
 
 @router.get("/drafts")

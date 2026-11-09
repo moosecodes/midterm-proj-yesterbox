@@ -79,6 +79,26 @@ def reserve(user_id: str, thread_id: str, message_id: str) -> str | None:
     return operation
 
 
+def reserve_update(user_id: str, thread_id: str, message_id: str,
+                   draft_id: str) -> str | None:
+    # Atomically reserve editing a previously saved, known Gmail draft.
+    operation = uuid.uuid4().hex
+    with _connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        rows = db.execute('''SELECT message_id,status,draft_id FROM draft_message_approvals
+            WHERE user_id=? AND thread_id=?''', (user_id, thread_id)).fetchall()
+        if rows != [(message_id, 'saved', draft_id)]:
+            return None
+        cur = db.execute('''UPDATE draft_message_approvals
+            SET status='pending',operation_id=?,updated_at=?
+            WHERE user_id=? AND thread_id=? AND message_id=?
+              AND status='saved' AND draft_id=?''',
+            (operation, int(time.time()), user_id, thread_id, message_id, draft_id))
+        if cur.rowcount != 1:
+            return None
+    return operation
+
+
 def mark_saved(user_id: str, thread_id: str, operation_id: str, draft_id: str):
     with _connection() as db:
         cursor = db.execute('''UPDATE draft_message_approvals SET status='saved',draft_id=?,updated_at=?
