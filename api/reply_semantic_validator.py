@@ -53,6 +53,17 @@ For each request ID:
 - Never infer that the mailbox owner has a capability or has
   agreed to an action merely because the sender asked about it.
 
+RECEIPT ACKNOWLEDGMENTS:
+- A simple acknowledgment of the current email, such as
+  "Thank you for your email. I have received your message,"
+  is permitted.
+- This does not imply acceptance of meetings, delivery
+  timelines, pricing, or other commitments.
+- Do not classify an ordinary receipt acknowledgment as
+  unsupported_owner_claim or unsupported_commitment.
+- Claims that other actions have been completed still
+  require supporting evidence.
+
 FACTUAL GROUNDING:
 - Independently determine whether each response is grounded.
 - Distinguish mentioning a sender's requested action, deadline,

@@ -47,6 +47,14 @@ RULES:
 11. Do not fabricate evidence. Supporting evidence must be
     quoted verbatim from the provided material.
 12. Do not draft a reply. Return JSON only.
+13. A request to acknowledge receipt of the current email
+    may be answered without asserting any external owner
+    fact or commitment. Classify a simple receipt
+    acknowledgment as supported. Quote the sender's
+    explicit acknowledgment request verbatim as
+    supporting_evidence, and set owner_input_needed to null.
+    Do not interpret acknowledgment as agreement to
+    any other request.
 """
 
 
