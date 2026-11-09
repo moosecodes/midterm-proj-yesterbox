@@ -312,7 +312,7 @@ def test_missing_request_rejected_before_semantic_call(
 
 
 def test_invalid_json_rejected(monkeypatch, plan):
-    """Invalid structured JSON must fail without retrying."""
+    """Invalid structured JSON must fail after one bounded retry."""
     calls = []
 
     def fake_completion(client, **kwargs):
@@ -339,7 +339,7 @@ def test_invalid_json_rejected(monkeypatch, plan):
             plan,
         )
 
-    assert len(calls) == 1
+    assert len(calls) == 2
 
 
 def test_structured_composer_records_tenant_usage(

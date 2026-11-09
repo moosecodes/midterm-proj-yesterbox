@@ -248,6 +248,17 @@ Return JSON only.
 """
 
 
+STRUCTURED_FORMAT_CORRECTION_PROMPT = """
+The previous response did not match the required structured JSON schema.
+Regenerate the complete reply from the original email and request plan.
+Return JSON with greeting, answers, and closing, and include exactly
+one answer per request ID. Each answer needs request_id, text, and
+placeholder (null or one request-specific square-bracketed placeholder).
+Preserve all owner-input requirements and factual grounding rules.
+Do not copy or refer to the previous response. Return JSON only.
+"""
+
+
 def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
     """Generate, verify, and render a structured email reply.
 
@@ -293,9 +304,8 @@ def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
         },
     ]
 
-    # Maximum two attempts:
-    # 1. Original composition
-    # 2. One corrective composition after semantic failure
+    # Maximum two composition attempts, whether the first failure is
+    # malformed JSON/schema or an unsuccessful semantic evaluation.
     for attempt in range(2):
 
         response = completion(
@@ -307,17 +317,31 @@ def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
             messages=messages,
         )
 
-        if not response.choices or not response.choices[0].message.content:
-            raise ValueError("Invalid structured composition response")
-
         try:
+            if not response.choices or not response.choices[0].message.content:
+                raise ValueError("Empty structured composition response")
             structured = StructuredReply.model_validate_json(
                 response.choices[0].message.content
             )
         except ValueError as exc:
-            raise ValueError(
-                "Invalid structured composition response"
-            ) from exc
+            import logging
+
+            logging.getLogger("yesterbox.reply_composer").warning(
+                "structured_output_validation_failed attempt=%d", attempt + 1
+            )
+            if attempt == 1:
+                raise ValueError(
+                    "Invalid structured composition response"
+                ) from exc
+
+            # Retry from the trusted original context; never reuse the
+            # rejected output or expose its contents in diagnostics.
+            messages = [
+                {"role": "system", "content": STRUCTURED_COMPOSITION_PROMPT},
+                {"role": "user", "content": json.dumps(context)},
+                {"role": "user", "content": STRUCTURED_FORMAT_CORRECTION_PROMPT},
+            ]
+            continue
 
         try:
             result = render_structured_reply(

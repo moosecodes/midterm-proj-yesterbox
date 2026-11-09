@@ -1,6 +1,7 @@
 """Extract structured email requests without creating Gmail drafts."""
 
 import json
+import logging
 
 from api.reply_planning import ReplyPlan
 from yesterbox_ai import MODEL, client
@@ -58,6 +59,18 @@ RULES:
 """
 
 
+EXTRACTION_FORMAT_CORRECTION_PROMPT = """
+Your previous reply plan did not pass strict validation.
+Re-analyze the original email and return a NEW complete JSON reply plan.
+Use the exact schema and follow all original extraction rules.
+For supported requests, quote real evidence from the email and set
+owner_input_needed to null. For needs_owner_input requests, set
+supporting_evidence to null and identify the missing owner information.
+Do not invent evidence, owner facts, decisions, or request entries.
+Do not copy or refer to your previous output. Return JSON only.
+"""
+
+
 def extract_reply_requests(email_text: str) -> ReplyPlan:
     """Analyze requests using AI; no Gmail access or draft writes."""
     if not isinstance(email_text, str) or not email_text.strip():
@@ -65,45 +78,69 @@ def extract_reply_requests(email_text: str) -> ReplyPlan:
 
     from api.quota import completion
 
-    response = completion(
-        client,
-        model=MODEL,
-        max_tokens=1600,
-        temperature=0,
-        response_format={"type": "json_object"},
-        messages=[
-            {"role": "system", "content": EXTRACTION_PROMPT},
-            {"role": "user", "content": email_text},
-        ],
-    )
+    base_messages = [
+        {"role": "system", "content": EXTRACTION_PROMPT},
+        {"role": "user", "content": email_text},
+    ]
 
-    if not response.choices or not response.choices[0].message.content:
-        raise ValueError("AI returned an empty reply plan")
+    # At most two model calls; both pass through quota.completion and
+    # the caller's account-scoped usage context.
+    for attempt in range(2):
+        messages = base_messages
+        if attempt == 1:
+            # Do not reuse rejected AI output or raw exceptions.
+            messages = [
+                {
+                    "role": "system",
+                    "content": EXTRACTION_PROMPT
+                    + "\n" + EXTRACTION_FORMAT_CORRECTION_PROMPT,
+                },
+                {"role": "user", "content": email_text},
+            ]
 
-    data = json.loads(response.choices[0].message.content)
+        response = completion(
+            client,
+            model=MODEL,
+            max_tokens=1600,
+            temperature=0,
+            response_format={"type": "json_object"},
+            messages=messages,
+        )
 
-    # Normalize blank optional fields before strict validation.
-    # Never change request status or supply missing information.
-    if isinstance(data, dict) and isinstance(data.get("requests"), list):
-        for item in data["requests"]:
-            if not isinstance(item, dict):
-                continue
+        try:
+            if not response.choices or not response.choices[0].message.content:
+                raise ValueError("AI returned an empty reply plan")
 
-            for field in ("supporting_evidence", "owner_input_needed"):
-                value = item.get(field)
+            data = json.loads(response.choices[0].message.content)
 
-                if isinstance(value, str) and not value.strip():
-                    item[field] = None
+            # Normalize blank optional fields, never missing owner facts.
+            if isinstance(data, dict) and isinstance(data.get("requests"), list):
+                for item in data["requests"]:
+                    if not isinstance(item, dict):
+                        continue
+                    for field in ("supporting_evidence", "owner_input_needed"):
+                        value = item.get(field)
+                        if isinstance(value, str) and not value.strip():
+                            item[field] = None
 
-    plan = ReplyPlan.model_validate(data)
+            plan = ReplyPlan.model_validate(data)
 
-    # Check that claimed evidence actually appears in the input.
-    # This verifies quotation, not the truth or authority of a claim.
-    for item in plan.requests:
-        if (
-            item.supporting_evidence is not None
-            and item.supporting_evidence not in email_text
-        ):
-            raise ValueError("Reply plan contains ungrounded evidence")
+            # Quotation check: the source text must contain any evidence.
+            for item in plan.requests:
+                if (
+                    item.supporting_evidence is not None
+                    and item.supporting_evidence not in email_text
+                ):
+                    raise ValueError("Reply plan contains ungrounded evidence")
 
-    return plan
+            return plan
+        except ValueError:
+            # JSON, Pydantic and fabricated-evidence failures may be
+            # corrected once. Fail closed if the second attempt is invalid.
+            logging.getLogger("yesterbox.reply_extractor").warning(
+                "extraction_validation_failed attempt=%d", attempt + 1
+            )
+            if attempt == 1:
+                raise
+
+    raise ValueError("Reply plan validation failed")
