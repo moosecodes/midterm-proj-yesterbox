@@ -24,6 +24,7 @@ RULES = {
     ("POST", "/auth/logout"): (20, 300, "logout"),
     ("POST", "/api/v2/jobs/assessments"): (12, 300, "job_create"),
     ("POST", "/api/v2/account/export"): (5, 300, "account_export"),
+    ("POST", "/api/v2/account/delete"): (2, 86400, "account_delete"),
 }
 
 def _db_path() -> Path:

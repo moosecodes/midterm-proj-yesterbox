@@ -1,0 +1,232 @@
+"""Offline safety regression tests for gated account deletion.
+
+No Gmail APIs, network calls, or production databases are touched.
+"""
+import sqlite3
+
+import pytest
+from cryptography.fernet import Fernet
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
+from starlette.middleware.sessions import SessionMiddleware
+
+from api import (
+    account_delete, account_store, draft_ledger, local_drafts,
+    session_store, usage,
+)
+from api.jobs import create_job, claim_next, finish_job, get_owned_job
+from api.tenant import install_tenant_api
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    for name, file in {
+        'YESTERBOX_ACCOUNTS_DB': 'accounts.sqlite3',
+        'YESTERBOX_JOBS_DB': 'jobs.sqlite3',
+        'YESTERBOX_DRAFT_LEDGER_DB': 'draft_ledger.sqlite3',
+        'YESTERBOX_SESSIONS_DB': 'sessions.sqlite3',
+        'YESTERBOX_USAGE_DB': 'usage.sqlite3',
+    }.items():
+        monkeypatch.setenv(name, str(tmp_path / file))
+    monkeypatch.setenv('YESTERBOX_TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
+    alice = account_store.get_or_create_user('alice-example-sub')
+    bob = account_store.get_or_create_user('bob-example-sub')
+    account_store.store_credentials(alice, '{"refresh_token":"ALICE_TEST_ONLY"}')
+    account_store.store_credentials(bob, '{"refresh_token":"BOB_TEST_ONLY"}')
+
+    ja = create_job(owner_id=alice)['id']
+    jb = create_job(owner_id=bob)['id']
+    claimed_id, token, owner = claim_next(with_token=True, owner_mode='tenant')
+    assert (claimed_id, owner) == (ja, alice)
+
+    local_drafts.replace_generated(alice, 'a-msg', 'a@example.invalid', 'subject', 'ALICE DRAFT')
+    local_drafts.replace_generated(bob, 'b-msg', 'b@example.invalid', 'subject', 'BOB DRAFT')
+    operation_a = draft_ledger.reserve(alice, 'a-thread', 'a-msg')
+    operation_b = draft_ledger.reserve(bob, 'b-thread', 'b-msg')
+    assert operation_a and operation_b
+    draft_ledger.mark_saved(alice, 'a-thread', operation_a, 'gmail-a')
+    draft_ledger.mark_saved(bob, 'b-thread', operation_b, 'gmail-b')
+    with usage._db() as db:
+        for uid in [alice, bob]:
+            db.execute('''INSERT INTO openai_usage
+                (id,owner_id,operation,job_id,model,recorded_at,prompt_tokens,completion_tokens)
+                VALUES (?,?,?,?,?,?,?,?)''', (uid, uid, 'assessment', ja, 'test-model', '2026-01-01', 1, 1))
+        db.execute('''CREATE TABLE ai_budget_reservations (
+            id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, created_at TEXT NOT NULL,
+            reserved_usd TEXT NOT NULL, state TEXT NOT NULL)''')
+        for uid in [alice, bob]:
+            db.execute('INSERT INTO ai_budget_reservations VALUES (?,?,?,?,?)',
+                       (uid, uid, '2026-01-01', '0.01', 'reserved'))
+
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key='test-secret-' * 5)
+    install_tenant_api(app)
+
+    @app.post('/test-login/{who}')
+    def login(who: str, request: Request):
+        uid = {'alice': alice, 'bob': bob}[who]
+        sid, csrf = session_store.issue(uid)
+        request.session['sid'] = sid
+        request.session['csrf'] = csrf
+        return {'csrf': csrf}
+
+    with TestClient(app) as client:
+        yield client, alice, bob, ja, jb, token, tmp_path
+
+
+def _login(client, who='alice'):
+    return client.post('/test-login/' + who).json()['csrf']
+
+
+def _delete(client, csrf, confirmation='DELETE MY ACCOUNT'):
+    return client.post('/api/v2/account/delete',
+                       json={'confirm': confirmation}, headers={'X-CSRF-Token': csrf})
+
+
+def test_disabled_by_default_and_requires_auth_csrf_and_typed_confirmation(env, monkeypatch):
+    client, alice, *_ = env
+    assert client.post('/api/v2/account/delete',
+                       json={'confirm': 'DELETE MY ACCOUNT'}).status_code == 401
+    csrf = _login(client)
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert client.post('/api/v2/account/delete',
+                       json={'confirm': 'DELETE MY ACCOUNT'}).status_code == 403
+    assert _delete(client, csrf, 'delete').status_code == 422
+    assert client.post('/api/v2/account/delete',
+        json={'confirm': 'DELETE MY ACCOUNT'},
+        headers={'X-CSRF-Token': csrf, 'Origin': 'https://attacker.example'}).status_code == 403
+    monkeypatch.delenv('YESTERBOX_ENABLE_ACCOUNT_DELETION')
+    assert _delete(client, csrf).status_code == 503
+    assert account_store.account_is_usable(alice)
+    assert account_store.load_credentials(alice) is not None
+
+
+def test_deletion_cleans_owned_databases_fences_workers_keeps_other_account(env, monkeypatch):
+    client, alice, bob, ja, jb, token, directory = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    revoked = []
+    monkeypatch.setattr(account_delete, '_revoke_google_token',
+                        lambda data: revoked.append(data) or True)
+    csrf = _login(client)
+    other_sid, _ = session_store.issue(alice)
+    response = _delete(client, csrf)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data['deleted'] is True
+    assert data['google_revocation'] == 'confirmed'
+    assert data['gmail_messages_or_drafts_deleted'] is False
+    assert data['deleted_record_counts']['jobs'] == 1
+    assert data['deleted_record_counts']['local_reply_previews'] == 1
+    assert len(revoked) == 1 and 'ALICE_TEST_ONLY' in revoked[0]
+    assert 'ALICE_TEST_ONLY' not in response.text
+
+    assert client.get('/api/v2/jobs').status_code == 401
+    assert session_store.resolve(other_sid) is None
+    assert account_store.load_credentials(alice) is None
+    assert get_owned_job(ja, alice) is None
+    assert local_drafts.load(alice, 'a-msg') is None
+    assert draft_ledger.approvals_in_thread(alice, 'a-thread') == []
+    with usage._db() as db:
+        for table in ['openai_usage', 'ai_budget_reservations']:
+            assert db.execute(f'SELECT COUNT(*) FROM {table} WHERE owner_id=?',
+                              (alice,)).fetchone()[0] == 0
+            assert db.execute(f'SELECT COUNT(*) FROM {table} WHERE owner_id=?',
+                              (bob,)).fetchone()[0] == 1
+    assert not account_store.account_is_usable(alice)
+    assert account_store.account_is_usable(bob)
+    assert get_owned_job(jb, bob) is not None
+    assert local_drafts.load(bob, 'b-msg')['body'] == 'BOB DRAFT'
+    assert draft_ledger.approvals_in_thread(bob, 'b-thread')[0]['draft_id'] == 'gmail-b'
+    assert account_store.load_credentials(bob) is not None
+    # Old workers cannot recreate deleted results or sessions.
+    with pytest.raises(ValueError, match='lease was lost'):
+        finish_job(ja, result={'personal': 'data'}, claim_token=token)
+    with pytest.raises(account_store.AccountDeletionInProgress):
+        create_job(owner_id=alice)
+    with pytest.raises(account_store.AccountDeletionInProgress):
+        local_drafts.replace_generated(alice, 'z', 'to', 'subject', 'BAD')
+    with pytest.raises(account_store.AccountDeletionInProgress):
+        draft_ledger.reserve(alice, 't', 'm')
+    with pytest.raises(account_store.AccountDeletionInProgress, match='Account unavailable'):
+        session_store.issue(alice)
+    # Fresh consent creates a NEW account, not a resurrected old account.
+    replacement = account_store.get_or_create_user('alice-example-sub')
+    assert replacement != alice
+    assert account_store.account_is_usable(replacement)
+
+
+def test_failed_provider_revocation_is_reported_without_resurrecting_data(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    monkeypatch.setattr(account_delete, '_revoke_google_token', lambda _: False)
+    csrf = _login(client)
+    response = _delete(client, csrf)
+    assert response.status_code == 200
+    assert response.json()['google_revocation'] == 'unverified'
+    assert not account_store.account_is_usable(alice)
+
+
+def test_partial_failure_disables_account_and_allows_privileged_reconciliation(env, monkeypatch):
+    client, alice, bob, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    monkeypatch.setattr(account_delete, '_revoke_google_token', lambda _: True)
+    old_remove = account_delete._remove_owned
+
+    def fail_usage(db, table, owner_col, user_id):
+        if table == 'openai_usage' and user_id == alice:
+            raise sqlite3.OperationalError('synthetic cleanup failure')
+        return old_remove(db, table, owner_col, user_id)
+
+    monkeypatch.setattr(account_delete, '_remove_owned', fail_usage)
+    csrf = _login(client)
+    response = _delete(client, csrf)
+    assert response.status_code == 503
+    assert 'synthetic' not in response.text
+    assert not account_store.account_is_usable(alice)
+    assert client.get('/api/v2/jobs').status_code == 401
+    assert account_store.load_credentials(bob) is not None
+    with account_store._db() as db:
+        assert db.execute('SELECT deletion_state FROM users WHERE id=?',
+                          (alice,)).fetchone()[0] == 'deleting'
+    monkeypatch.setattr(account_delete, '_remove_owned', old_remove)
+    counts = account_delete._sweep_owned(alice)
+    assert isinstance(counts, dict)
+    assert not account_store.account_is_usable(alice)
+    with account_store._db() as db:
+        assert db.execute('SELECT 1 FROM users WHERE id=?', (alice,)).fetchone() is None
+
+
+def test_inflight_ai_usage_cannot_recreate_deleted_rows(env, monkeypatch):
+    from types import SimpleNamespace
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    monkeypatch.setattr(account_delete, '_revoke_google_token', lambda _: True)
+    csrf = _login(client)
+    assert _delete(client, csrf).status_code == 200
+    completion = SimpleNamespace(
+        model='gpt-4o-mini',
+        usage=SimpleNamespace(prompt_tokens=12, completion_tokens=5),
+    )
+    with usage.usage_scope(alice, operation='draft_preview'):
+        assert usage.record_response(completion) is False
+    with usage._db() as db:
+        assert db.execute('SELECT COUNT(*) FROM openai_usage WHERE owner_id=?',
+                          (alice,)).fetchone()[0] == 0
+
+
+def test_mark_deleting_blocks_login_and_new_local_writes_before_cleanup(env):
+    _, alice, bob, *_ = env
+    sid, _ = session_store.issue(alice)
+    assert account_store.mark_account_deleting(alice)
+    assert session_store.resolve(sid) is None
+    with pytest.raises(account_store.AccountDeletionInProgress):
+        account_store.get_or_create_user('alice-example-sub')
+    with pytest.raises(account_store.AccountDeletionInProgress):
+        create_job(owner_id=alice)
+    with pytest.raises(account_store.AccountDeletionInProgress):
+        local_drafts.replace_generated(alice, 'm', 'to', 'subject', 'body')
+    assert account_store.account_is_usable(bob)
+    # This is an intentionally incomplete deletion state, not a final delete.
+    with account_store._db() as db:
+        assert db.execute('SELECT deletion_state FROM users WHERE id=?',
+                          (alice,)).fetchone()[0] == 'deleting'

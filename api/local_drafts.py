@@ -90,6 +90,12 @@ def replace_generated(user_id, message_id, to, subject, body, stale=False):
     """Replace the entire working copy only after AI generation succeeds."""
     encrypted = _encode(to, subject, body, stale)
     now = int(time.time())
+    from api.account_store import account_write_scope
+    with account_write_scope(user_id):
+        return _replace_generated_locked(user_id, message_id, encrypted, now)
+
+
+def _replace_generated_locked(user_id, message_id, encrypted, now):
     with _database() as con:
         con.execute('BEGIN IMMEDIATE')
         con.execute('''INSERT INTO local_reply_previews
@@ -107,6 +113,12 @@ def replace_generated(user_id, message_id, to, subject, body, stale=False):
 
 def update_body(user_id, message_id, body, expected_revision):
     """Prevent late editor requests from overwriting regenerated replies."""
+    from api.account_store import account_write_scope
+    with account_write_scope(user_id):
+        return _update_body_locked(user_id, message_id, body, expected_revision)
+
+
+def _update_body_locked(user_id, message_id, body, expected_revision):
     with _database() as con:
         con.execute('BEGIN IMMEDIATE')
         row = con.execute('''SELECT encrypted_payload, revision, synced_revision, updated_at
@@ -128,7 +140,9 @@ def update_body(user_id, message_id, body, expected_revision):
 
 def mark_synced(user_id, message_id, revision):
     """Best-effort post-Gmail-write metadata; never part of the Gmail transaction."""
-    with _database() as con:
-        con.execute('''UPDATE local_reply_previews SET synced_revision=revision
-            WHERE user_id=? AND message_id=? AND revision=?''',
-            (user_id, message_id, revision))
+    from api.account_store import account_write_scope
+    with account_write_scope(user_id):
+        with _database() as con:
+            con.execute('''UPDATE local_reply_previews SET synced_revision=revision
+                WHERE user_id=? AND message_id=? AND revision=?''',
+                (user_id, message_id, revision))

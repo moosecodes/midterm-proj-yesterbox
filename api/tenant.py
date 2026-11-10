@@ -1,5 +1,6 @@
 """Session-authenticated, read-only tenant API. Never accepts identity from headers."""
 import json
+import os
 from typing import Literal
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -14,6 +15,10 @@ router = APIRouter(prefix="/api/v2", tags=["account-api"])
 
 class DisconnectGoogleRequest(BaseModel):
     confirm: Literal['DISCONNECT']
+
+
+class DeleteAccountRequest(BaseModel):
+    confirm: Literal['DELETE MY ACCOUNT']
 
 
 def current_user(request: Request):
@@ -61,6 +66,26 @@ def disconnect_google_connection(
     except CredentialStoreError as exc:
         raise HTTPException(503, "Google credential storage unavailable") from exc
     session_store.revoke_user(user_id)
+    request.session.clear()
+    return result
+
+
+@router.post('/account/delete')
+def delete_my_account(
+    payload: DeleteAccountRequest,
+    request: Request,
+    user_id: str = Depends(current_user),
+):
+    """Destructive deletion remains feature-flagged until backup policy is ready."""
+    require_csrf(request)
+    if os.getenv('YESTERBOX_ENABLE_ACCOUNT_DELETION') != '1':
+        raise HTTPException(503, 'Account deletion is not yet enabled')
+    from api.account_delete import delete_account, AccountCleanupFailed
+    try:
+        result = delete_account(user_id)
+    except AccountCleanupFailed as exc:
+        # An account in deleting state stays inaccessible until repaired.
+        raise HTTPException(503, 'Deletion could not be completed; contact support') from exc
     request.session.clear()
     return result
 

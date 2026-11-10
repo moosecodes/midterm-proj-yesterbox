@@ -59,6 +59,12 @@ def approvals_in_thread(user_id: str, thread_id: str):
 
 
 def reserve(user_id: str, thread_id: str, message_id: str) -> str | None:
+    from api.account_store import account_write_scope
+    with account_write_scope(user_id):
+        return _reserve_locked(user_id, thread_id, message_id)
+
+
+def _reserve_locked(user_id: str, thread_id: str, message_id: str) -> str | None:
     """Atomically lock one message; other pending/uncertain saves block the thread.
 
     The caller MUST verify that a new message follows prior saved replies and
@@ -81,6 +87,13 @@ def reserve(user_id: str, thread_id: str, message_id: str) -> str | None:
 
 def reserve_update(user_id: str, thread_id: str, message_id: str,
                    draft_id: str) -> str | None:
+    from api.account_store import account_write_scope
+    with account_write_scope(user_id):
+        return _reserve_update_locked(user_id, thread_id, message_id, draft_id)
+
+
+def _reserve_update_locked(user_id: str, thread_id: str, message_id: str,
+                           draft_id: str) -> str | None:
     # Atomically reserve editing a previously saved, known Gmail draft.
     operation = uuid.uuid4().hex
     with _connection() as db:

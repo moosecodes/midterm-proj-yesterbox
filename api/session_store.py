@@ -42,11 +42,13 @@ def issue(user_id: str, *, now=None):
     """Create an opaque session handle and separate CSRF secret."""
     if not isinstance(user_id, str) or not user_id.strip():
         raise ValueError('Invalid user identity')
+    from api.account_store import account_write_scope
     ts = int(time.time() if now is None else now)
     token, csrf = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
-    with _db() as con:
-        con.execute('INSERT INTO browser_sessions VALUES (?,?,?,?,?,?)',
-                    (_hash(token), user_id, _hash(csrf), ts, ts, ts + ABSOLUTE_SECONDS))
+    with account_write_scope(user_id):
+        with _db() as con:
+            con.execute('INSERT INTO browser_sessions VALUES (?,?,?,?,?,?)',
+                        (_hash(token), user_id, _hash(csrf), ts, ts, ts + ABSOLUTE_SECONDS))
     return token, csrf
 
 
@@ -60,6 +62,10 @@ def resolve(token: str | None, *, now=None, refresh=True):
         if not row:
             return None
         user_id, csrf_hash, last_seen, expires = row
+        from api.account_store import account_is_usable
+        if not account_is_usable(user_id):
+            con.execute('DELETE FROM browser_sessions WHERE token_hash=?', (_hash(token),))
+            return None
         if ts >= expires or ts - last_seen >= IDLE_SECONDS or ts < last_seen:
             con.execute('DELETE FROM browser_sessions WHERE token_hash=?', (_hash(token),))
             return None

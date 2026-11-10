@@ -74,9 +74,12 @@ def _public(row, *, include_result=True):
 def create_job(*, owner_id=None):
     now = _iso(_now_dt())
     ident = str(uuid4())
-    with _db() as con:
-        con.execute('INSERT INTO jobs (id,kind,status,created_at,updated_at,next_run_at,owner_id) VALUES (?,?,?,?,?,?,?)',
-                    (ident, 'inbox_assessments', 'queued', now, now, now, owner_id))
+    from contextlib import nullcontext
+    from api.account_store import account_write_scope
+    with (account_write_scope(owner_id) if owner_id else nullcontext()):
+        with _db() as con:
+            con.execute('INSERT INTO jobs (id,kind,status,created_at,updated_at,next_run_at,owner_id) VALUES (?,?,?,?,?,?,?)',
+                        (ident, 'inbox_assessments', 'queued', now, now, now, owner_id))
     return get_job(ident)
 
 
