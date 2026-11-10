@@ -217,13 +217,14 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
           {error && <p className="reader-error"><AlertCircle size={15}/>{error}</p>}
           {localError && <p className="reader-error"><AlertCircle size={15}/>{localError}</p>}
           {detail && <div className="review-original"><strong>Original message (read-only)</strong><div>{detail.body_text || '(No plain-text content)'}</div></div>}
+          {detail?.truncated && <p className="draft-notice" role="alert">This email is longer than 25,000 characters or some text could not be read. Reply generation is disabled so no questions are silently omitted. Existing working replies remain available.</p>}
           <div className="draft-workspace">
             <h4>AI reply draft</h4>
             <p>Generate a suggestion, review and edit it, then explicitly approve saving a Gmail draft. Nothing is sent.</p>
             {approval?.status === 'saved' && <p className="review-footnote">A Gmail draft already exists for this message. Saving the working reply will replace that draft after confirmation; no additional Gmail draft will be created.</p>}
             {approval && approval.status !== 'saved' && <p className="draft-notice">A previous Gmail draft operation is pending or uncertain. You can edit and regenerate locally, but Gmail saving remains blocked pending reconciliation.</p>}
             {staleConversation && <p className="draft-notice" role="status">A newer message exists in this conversation. This preview uses the selected older email and cannot be saved as a Gmail draft. Review the latest conversation in Gmail before replying.</p>}
-            <button type="button" className="outline-button" onClick={() => void generateReply()} disabled={generating || saving || savingLocal || (revision !== null && reply !== lastStoredTextRef.current)}>
+            <button type="button" className="outline-button" onClick={() => void generateReply()} disabled={detail?.truncated === true || generating || saving || savingLocal || (revision !== null && reply !== lastStoredTextRef.current)}>
               <Sparkles size={16}/>{generating ? 'Generating…' : reply ? 'Regenerate suggested reply' : 'Generate suggested reply'}
             </button>
             {reply && <div className="draft-editor">

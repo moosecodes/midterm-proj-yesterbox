@@ -45,3 +45,28 @@ def test_message_requires_session_and_inbox(monkeypatch):
     assert client.get('/api/v2/messages/1234567890abcdef').status_code == 404
     assert client.get('/api/v2/messages/not-a-gmail-id').status_code == 404
     fake.users.return_value.messages.return_value.get.assert_called_once()
+
+
+def test_text_body_exactly_at_display_limit_is_not_truncated():
+    from api.message_detail import _body_text_with_status, _MAX_BODY_CHARS
+    body = 'X' * _MAX_BODY_CHARS
+    payload = {'mimeType': 'text/plain', 'body': {'data': _b64(body)}}
+    assert _body_text_with_status(payload) == (body, False)
+
+
+def test_text_body_beyond_display_limit_reports_truncation():
+    from api.message_detail import _body_text_with_status, _MAX_BODY_CHARS
+    body = 'X' * _MAX_BODY_CHARS + 'What is the price?'
+    payload = {'mimeType': 'text/plain', 'body': {'data': _b64(body)}}
+    result, truncated = _body_text_with_status(payload)
+    assert len(result) == _MAX_BODY_CHARS
+    assert truncated is True
+    assert 'What is the price?' not in result
+
+
+def test_unreadable_text_body_is_marked_incomplete():
+    from api.message_detail import _body_text_with_status
+    payload = {'mimeType': 'text/plain', 'body': {'data': '#invalid-base64#'}}
+    text, incomplete = _body_text_with_status(payload)
+    assert text == ''
+    assert incomplete is True

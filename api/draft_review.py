@@ -16,7 +16,7 @@ from googleapiclient.errors import HttpError
 
 from api.tenant import current_user, user_gmail_service
 from api.web_auth import require_csrf
-from api.message_detail import _body_text
+from api.message_detail import _body_text_with_status, _MAX_BODY_CHARS
 from api import draft_ledger, local_drafts
 
 router = APIRouter(prefix="/api/v2", tags=["draft-review"])
@@ -125,12 +125,13 @@ def _reply_context(service, message_id):
     # Avoid reflecting attacker-controlled raw headers into outgoing MIME.
     if any("\r" in x or "\n" in x for x in (subject, recipient, account)):
         raise HTTPException(409, "Invalid email headers")
+    body, body_truncated = _body_text_with_status(original.get("payload") or {})
     return {
         "message_id": message_id, "thread_id": thread_id, "to": recipient,
         "account": account, "subject": subject, "rfc_id": rfc_id,
         "references": _header(original, "References"), "thread_messages": messages,
         "stale_conversation": False,
-        "body": _body_text(original.get("payload") or {})[:8000],
+        "body": body, "body_truncated": body_truncated,
     }
 
 
@@ -206,6 +207,17 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
     _throttle_preview(user_id)
     service = user_gmail_service(user_id)
     context = _reply_context(service, payload.message_id)
+    # Never generate a seemingly complete reply from silently clipped email
+    # text. Gmail messages up to _MAX_BODY_CHARS are passed in full; longer
+    # messages need a separately designed, verified long-context pipeline.
+    if context.get("body_truncated"):
+        raise HTTPException(
+            422,
+            "Email text is incomplete or exceeds the "
+            f"{_MAX_BODY_CHARS:,}-character limit. "
+            "Reply generation is unavailable because part of the message "
+            "would be omitted; no working reply was changed.",
+        )
     # A preview is read-only: no Gmail draft or approval ledger entry is created.
     # Prior saved/pending/uncertain approvals and existing Gmail drafts must not
     # prevent regenerating text. Keep those checks in save_draft(), where they

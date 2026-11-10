@@ -139,8 +139,8 @@ def test_preview_uses_context_aware_pipeline_without_saving(monkeypatch):
     monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
     monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
     monkeypatch.setattr(
-        dr, "_body_text",
-        lambda payload: "Hi, just confirming I received your proposal.",
+        dr, "_body_text_with_status",
+        lambda payload: ("Hi, just confirming I received your proposal.", False),
     )
 
     def fake_extract(email_text):
@@ -197,8 +197,8 @@ def test_preview_quality_failure_returns_safe_error(monkeypatch):
     monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
     monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
     monkeypatch.setattr(
-        dr, "_body_text",
-        lambda payload: "What is your hourly rate?",
+        dr, "_body_text_with_status",
+        lambda payload: ("What is your hourly rate?", False),
     )
 
     plan = ReplyPlan.model_validate({
@@ -265,8 +265,8 @@ def test_preview_budget_failures_are_safe(
     monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
     monkeypatch.setattr(
         dr,
-        "_body_text",
-        lambda payload: "What is your hourly rate?",
+        "_body_text_with_status",
+        lambda payload: ("What is your hourly rate?", False),
     )
 
     error_type = getattr(quota, error_name)
@@ -328,8 +328,8 @@ def test_preview_composer_budget_failure(
     monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
     monkeypatch.setattr(
         dr,
-        "_body_text",
-        lambda payload: "What is your hourly rate?",
+        "_body_text_with_status",
+        lambda payload: ("What is your hourly rate?", False),
     )
 
     def fake_extract(email_text):
@@ -386,7 +386,7 @@ def test_preview_regeneration_allowed_with_prior_approval_but_save_still_blocked
     monkeypatch.setattr(dr, "require_csrf", lambda request: None)
     monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
     monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
-    monkeypatch.setattr(dr, "_body_text", lambda payload: "Please confirm receipt.")
+    monkeypatch.setattr(dr, "_body_text_with_status", lambda payload: ("Please confirm receipt.", False))
     monkeypatch.setattr(
         reply_request_extractor, "extract_reply_requests",
         lambda _email_text: ReplyPlan(requests=[]),
@@ -434,7 +434,7 @@ def test_preview_regeneration_with_existing_gmail_draft_does_not_allow_duplicate
     monkeypatch.setattr(dr, "require_csrf", lambda request: None)
     monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
     monkeypatch.setattr(dr, "user_gmail_service", lambda user: gmail)
-    monkeypatch.setattr(dr, "_body_text", lambda payload: "Please reply.")
+    monkeypatch.setattr(dr, "_body_text_with_status", lambda payload: ("Please reply.", False))
     monkeypatch.setattr(
         reply_request_extractor, "extract_reply_requests",
         lambda _email_text: ReplyPlan(requests=[]),
@@ -483,7 +483,7 @@ def test_newer_gmail_draft_does_not_block_regeneration_or_allow_duplicate_save(m
     monkeypatch.setattr(dr, "require_csrf", lambda _request: None)
     monkeypatch.setattr(dr, "_throttle_preview", lambda _user: None)
     monkeypatch.setattr(dr, "user_gmail_service", lambda _user: gmail)
-    monkeypatch.setattr(dr, "_body_text", lambda _payload: "Please confirm receipt.")
+    monkeypatch.setattr(dr, "_body_text_with_status", lambda _payload: ("Please confirm receipt.", False))
     monkeypatch.setattr(
         reply_request_extractor, "extract_reply_requests",
         lambda _text: ReplyPlan(requests=[]),
@@ -557,3 +557,72 @@ def test_only_draft_messages_in_thread_fails_closed():
         dr._reply_context(gmail, "18abcdef0123456")
     assert exc.value.status_code == 409
     assert exc.value.detail == "Unable to verify conversation chronology"
+
+
+def test_long_email_includes_request_beyond_old_eight_thousand_limit(monkeypatch):
+    """Do not silently lose a request that appears beyond character 8,000."""
+    from api import reply_composer, reply_request_extractor
+    from api.reply_planning import ReplyPlan
+
+    gmail = Gmail()
+    marker = 'Could you provide the project quote?'
+    long_text = 'Context. ' * 1000 + marker
+    gmail.original['payload']['mimeType'] = 'text/plain'
+    gmail.original['payload']['body'] = {'data': base64.urlsafe_b64encode(long_text.encode()).decode()}
+
+    monkeypatch.setattr(dr, 'require_csrf', lambda _request: None)
+    monkeypatch.setattr(dr, '_throttle_preview', lambda _user: None)
+    monkeypatch.setattr(dr, 'user_gmail_service', lambda _user: gmail)
+    calls = []
+
+    def fake_extract(email_text):
+        assert marker in email_text
+        assert len(email_text) > 8000
+        calls.append('extract')
+        return ReplyPlan(requests=[])
+
+    def fake_compose(email_text, _plan):
+        assert marker in email_text
+        calls.append('compose')
+        return 'Regarding the project quote: [ENTER PRICE].'
+
+    monkeypatch.setattr(reply_request_extractor, 'extract_reply_requests', fake_extract)
+    monkeypatch.setattr(reply_composer, 'compose_structured_reply', fake_compose)
+    result = dr.preview_draft(
+        dr.PreviewRequest(message_id='18abcdef0123456'),
+        SimpleNamespace(), 'user-long-mail',
+    )
+    assert calls == ['extract', 'compose']
+    assert 'ENTER PRICE' in result['body']
+    assert gmail.saved == []
+
+
+def test_too_long_email_rejects_partial_preview_without_ai_or_gmail(monkeypatch):
+    """Unsupported body length fails explicitly, before generation or writes."""
+    from api import reply_composer, reply_request_extractor, local_drafts
+    from api.message_detail import _MAX_BODY_CHARS
+
+    gmail = Gmail()
+    text = 'X' * _MAX_BODY_CHARS + 'Please approve budget.'
+    gmail.original['payload']['mimeType'] = 'text/plain'
+    gmail.original['payload']['body'] = {'data': base64.urlsafe_b64encode(text.encode()).decode()}
+
+    monkeypatch.setattr(dr, 'require_csrf', lambda _request: None)
+    monkeypatch.setattr(dr, '_throttle_preview', lambda _user: None)
+    monkeypatch.setattr(dr, 'user_gmail_service', lambda _user: gmail)
+
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError('AI must not run for a truncated email')
+
+    monkeypatch.setattr(reply_request_extractor, 'extract_reply_requests', fail_if_called)
+    monkeypatch.setattr(reply_composer, 'compose_structured_reply', fail_if_called)
+
+    with pytest.raises(HTTPException) as exc:
+        dr.preview_draft(
+            dr.PreviewRequest(message_id='18abcdef0123456'),
+            SimpleNamespace(), 'user-too-long',
+        )
+    assert exc.value.status_code == 422
+    assert 'omitted' in exc.value.detail
+    assert gmail.saved == []
+    assert local_drafts.load('user-too-long', '18abcdef0123456') is None

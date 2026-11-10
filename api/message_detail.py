@@ -54,10 +54,17 @@ def _decode(body):
         return ""
 
 
-def _body_text(payload):
+def _body_text_with_status(payload):
+    """Return (displayable body, is_incomplete) without hiding omitted text.
+
+    Preview generation must reject truncated content rather than silently
+    drop questions in the omitted tail of a long email.
+    """
     plain, html = [], []
+    incomplete = False
 
     def walk(part):
+        nonlocal incomplete
         if not isinstance(part, dict):
             return
         # A filename or attachmentId signals an attachment; never fetch it.
@@ -65,20 +72,32 @@ def _body_text(payload):
             return
         mime = str(part.get("mimeType", "")).lower()
         if mime in ("text/plain", "text/html"):
-            content = _decode(part.get("body", {}))
+            part_body = part.get("body", {})
+            content = _decode(part_body)
             if content:
                 (plain if mime == "text/plain" else html).append(content)
+            elif isinstance(part_body, dict) and part_body.get("data"):
+                # Oversized/invalid encoded text must not silently disappear
+                # from the reply context and cause a partial AI answer.
+                incomplete = True
         for child in part.get("parts", []) or []:
             walk(child)
 
     walk(payload)
     if plain:
-        return "\n\n".join(plain)[:_MAX_BODY_CHARS]
-    if html:
+        full_text = "\n\n".join(plain)
+    elif html:
         parser = _TextFromHTML()
         parser.feed("\n".join(html))
-        return "".join(parser.parts).strip()[:_MAX_BODY_CHARS]
-    return ""
+        full_text = "".join(parser.parts).strip()
+    else:
+        full_text = ""
+    return full_text[:_MAX_BODY_CHARS], incomplete or len(full_text) > _MAX_BODY_CHARS
+
+
+def _body_text(payload):
+    """Compatibility helper for callers that need only display text."""
+    return _body_text_with_status(payload)[0]
 
 
 @router.get("/messages/{message_id}")
@@ -101,7 +120,7 @@ def message_detail(message_id: str, user_id: str = Depends(current_user)):
     payload = msg.get("payload") or {}
     headers = {str(h.get("name", "")).lower(): str(h.get("value", ""))
                for h in payload.get("headers", []) if isinstance(h, dict)}
-    body_text = _body_text(payload)
+    body_text, incomplete = _body_text_with_status(payload)
     return {
         "message_id": message_id,
         "sender": headers.get("from", ""),
@@ -109,7 +128,7 @@ def message_detail(message_id: str, user_id: str = Depends(current_user)):
         "subject": headers.get("subject", ""),
         "date": headers.get("date", ""),
         "body_text": body_text,
-        "truncated": len(body_text) >= _MAX_BODY_CHARS,
+        "truncated": incomplete,
         "has_attachments": _has_attachments(payload),
     }
 
