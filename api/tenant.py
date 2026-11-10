@@ -1,7 +1,8 @@
 """Session-authenticated, read-only tenant API. Never accepts identity from headers."""
 import json
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Request
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from api.account_store import load_credentials, CredentialStoreError, CredentialDecryptionError
 from api import session_store
@@ -62,6 +63,30 @@ def disconnect_google_connection(
     session_store.revoke_user(user_id)
     request.session.clear()
     return result
+
+
+@router.post("/account/export")
+def export_account_data(request: Request, user_id: str = Depends(current_user)):
+    """Download only this account's stored data, never OAuth secrets."""
+    require_csrf(request)
+    from api.data_export import build_account_export, ExportTooLarge, ExportUnavailable
+    try:
+        data = build_account_export(user_id)
+    except ExportTooLarge as exc:
+        raise HTTPException(413, "Account export is too large; contact support") from exc
+    except ExportUnavailable as exc:
+        raise HTTPException(503, "Account export is temporarily unavailable") from exc
+    filename = datetime.now(timezone.utc).strftime("yesterbox-data-%Y%m%dT%H%M%SZ.json")
+    return Response(
+        content=data,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store, private",
+            "Pragma": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/inbox")

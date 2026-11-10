@@ -23,6 +23,7 @@ RULES = {
     ("GET", "/auth/callback"): (30, 300, "oauth_callback"),
     ("POST", "/auth/logout"): (20, 300, "logout"),
     ("POST", "/api/v2/jobs/assessments"): (12, 300, "job_create"),
+    ("POST", "/api/v2/account/export"): (5, 300, "account_export"),
 }
 
 def _db_path() -> Path:

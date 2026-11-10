@@ -88,6 +88,22 @@ export const api = {
       body: JSON.stringify({ message_id: messageId, body, approved: true, revision }),
     })
   },
+  async exportMyData(): Promise<Blob> {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    const response = await fetch('/api/v2/account/export', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': csrf_token, Accept: 'application/json' },
+    })
+    if (!response.ok) {
+      let message = `${response.status} ${response.statusText}`
+      try {
+        const data = await response.json() as { detail?: string }
+        if (typeof data.detail === 'string') message = data.detail
+      } catch { /* preserve HTTP error */ }
+      throw new ApiError(response.status, message)
+    }
+    return response.blob()
+  },
   async disconnectGoogle(): Promise<DisconnectResult> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
     return request<DisconnectResult>('/api/v2/account/disconnect-google', {

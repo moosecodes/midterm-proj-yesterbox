@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertCircle, ArrowRight, CheckCircle2, ChevronRight, Clock3, Inbox, LayoutDashboard, LogOut, Mail, RefreshCw, ShieldCheck, Sparkles, Activity, Unplug } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, ChevronRight, Clock3, Inbox, LayoutDashboard, LogOut, Mail, RefreshCw, ShieldCheck, Sparkles, Activity, Unplug, Download } from 'lucide-react'
 import InboxView from './InboxView'
 import ReviewQueue from './ReviewQueue'
 import MetricsView from './MetricsView'
@@ -20,6 +20,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [queueBusy, setQueueBusy] = useState(false)
   const [disconnectBusy, setDisconnectBusy] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -90,13 +91,32 @@ function App() {
     } finally { setDisconnectBusy(false) }
   }
 
+  async function exportData() {
+    if (exportBusy || disconnectBusy) return
+    setExportBusy(true); setError(null)
+    try {
+      const blob = await api.exportMyData()
+      const url = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `yesterbox-data-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(link)
+      try { link.click() } finally {
+        link.remove()
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 5000)
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to export account data')
+    } finally { setExportBusy(false) }
+  }
+
   if (authLoading) return <div className="center-screen"><div className="spinner"/><p>Checking your session…</p></div>
   if (!session) return <div className="login-page"><div className="login-panel"><div className="logo-badge"><Mail size={26}/></div><p className="eyebrow">YOUR INBOX, REIMAGINED</p><h1>Make room for<br/><em>what matters.</em></h1><p className="login-copy">Yesterbox uses AI to prioritize your Gmail inbox and surface the next best action. You stay in control.</p><a className="primary-button wide" href="/auth/login">Continue with Google <ArrowRight size={18}/></a><div className="login-safe"><ShieldCheck size={17}/> Read and assess only. Never sends email.</div>{error && <p className="error-text">{error}</p>}</div><div className="login-art"><div className="art-glow"/><div className="art-card first"><span className="dot coral"/> Review your priorities <span className="mini">Today</span></div><div className="art-card second"><Sparkles size={17}/> 8 messages organized</div><div className="art-card third"><CheckCircle2 size={18}/> You're in control</div></div></div>
 
   return <div className="app-shell">
     <aside className="sidebar"><div className="brand"><span className="brand-mark"><Mail size={20}/></span><span>yesterbox<span className="brand-period">.</span></span></div><div className="side-label">WORKSPACE</div>
       {([['overview', LayoutDashboard, 'Overview'], ['inbox', Inbox, 'Inbox'], ['review', Sparkles, 'Review queue'], ['jobs', Clock3, 'Assessment jobs'], ['metrics', Activity, 'Metrics']] as const).map(([id, Icon, label]) => <button key={id} className={`nav-link ${view === id ? 'active' : ''}`} onClick={() => setView(id)}><Icon size={18}/>{label}{id === 'inbox' && inbox && <span className="nav-count">{inbox.count}</span>}</button>)}
-      <div className="sidebar-bottom"><div className="security-note"><ShieldCheck size={19}/><div><strong>Human in control</strong><span>No automatic sending</span></div></div><button className="logout" disabled={disconnectBusy} onClick={() => void disconnect()}><Unplug size={17}/>{disconnectBusy ? 'Disconnecting…' : 'Disconnect Google'}</button><button className="logout" disabled={disconnectBusy} onClick={() => void logout()}><LogOut size={17}/> Sign out</button></div>
+      <div className="sidebar-bottom"><div className="security-note"><ShieldCheck size={19}/><div><strong>Human in control</strong><span>No automatic sending</span></div></div><button className="logout" disabled={exportBusy || disconnectBusy} onClick={() => void exportData()}><Download size={17}/>{exportBusy ? 'Preparing export…' : 'Export my data'}</button><button className="logout" disabled={disconnectBusy} onClick={() => void disconnect()}><Unplug size={17}/>{disconnectBusy ? 'Disconnecting…' : 'Disconnect Google'}</button><button className="logout" disabled={disconnectBusy} onClick={() => void logout()}><LogOut size={17}/> Sign out</button></div>
     </aside>
     <main className="main"><header className="topbar"><div className="breadcrumb">Workspace <ChevronRight size={14}/> <strong>{view === 'overview' ? 'Overview' : view === 'inbox' ? 'Inbox' : view === 'review' ? 'Review queue' : view === 'jobs' ? 'Assessment jobs' : 'Metrics'}</strong></div><div className="top-actions"><span className="connected"><span className="connected-dot"/> Google connected</span><button className="icon-button" title="Refresh" aria-label="Refresh" onClick={() => void load()} disabled={busy}><RefreshCw size={17} className={busy ? 'rotating' : ''}/></button><span className="avatar">{(inbox?.account || 'Y').slice(0,1).toUpperCase()}</span></div></header>
       <div className="content"><div className="heading-row"><div><p className="eyebrow">YESTERBOX / {view.toUpperCase()}</p><h1>{view === 'overview' ? 'A clearer way to start.' : view === 'inbox' ? 'Your inbox.' : view === 'review' ? 'Your review queue.' : view === 'jobs' ? 'Assessment history.' : 'Operational metrics.'}</h1><p className="subtitle">{view === 'overview' ? 'The important things, without the noise.' : view === 'inbox' ? `Recent messages from ${inbox?.account || 'your Gmail account'}` : view === 'review' ? 'Prioritized reply recommendations. Your decision is final.' : view === 'jobs' ? 'Track your AI-powered inbox reviews.' : 'Account-specific job performance and reliability.'}</p></div><button className="primary-button" onClick={() => void queue()} disabled={queueBusy || !!activeJob}><Sparkles size={17}/>{queueBusy ? 'Starting…' : activeJob ? 'Assessment running' : 'Run AI assessment'}</button></div>
