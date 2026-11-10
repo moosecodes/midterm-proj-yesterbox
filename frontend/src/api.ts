@@ -1,4 +1,5 @@
 export type Session = { authenticated: boolean; user_id: string }
+export type DisconnectResult = { connected: false; google_revocation: 'confirmed' | 'unverified' | 'not_applicable'; cancelled_jobs: number }
 export type Message = { message_id: string; date_received: string; sender: string; subject: string }
 export type MessageDetail = { message_id: string; sender: string; recipient: string; subject: string; date: string; body_text: string; truncated: boolean; has_attachments: boolean }
 export type Inbox = { account: string; count: number; messages: Message[] }
@@ -85,6 +86,14 @@ export const api = {
     return request<DraftSaved>('/api/v2/drafts/update', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
       body: JSON.stringify({ message_id: messageId, body, approved: true, revision }),
+    })
+  },
+  async disconnectGoogle(): Promise<DisconnectResult> {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    return request<DisconnectResult>('/api/v2/account/disconnect-google', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      body: JSON.stringify({ confirm: 'DISCONNECT' }),
     })
   },
   async logout(): Promise<void> {

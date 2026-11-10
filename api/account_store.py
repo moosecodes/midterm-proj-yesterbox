@@ -102,3 +102,27 @@ def disconnect_google(user_id: str) -> None:
     """Delete local credentials; provider-side OAuth revocation is a separate step."""
     with _db() as con:
         con.execute('DELETE FROM google_credentials WHERE user_id=?', (user_id,))
+
+
+def take_credentials_for_disconnect(user_id: str) -> tuple[str | None, bool]:
+    """Atomically delete one user's credentials and return revocation material.
+
+    Return (decrypted JSON or None, whether a credential row existed). Local
+    disconnection must work even with an unreadable encryption key/ciphertext.
+    Callers must not log the returned data.
+    """
+    with _db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute(
+            'SELECT encrypted_json FROM google_credentials WHERE user_id=?',
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            return None, False
+        con.execute('DELETE FROM google_credentials WHERE user_id=?', (user_id,))
+
+    # Never undo the deletion if remote revocation cannot be attempted.
+    try:
+        return _cipher().decrypt(row[0]).decode('utf-8'), True
+    except (CredentialStoreError, InvalidToken, UnicodeDecodeError):
+        return None, True

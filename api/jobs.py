@@ -197,3 +197,22 @@ def list_owned_jobs(owner_id, *, limit=25, offset=0):
     if not owner_id:
         raise ValueError('Owner is required')
     return list_jobs(limit=limit, offset=offset, owner_id=owner_id)
+
+
+def cancel_owned_jobs(owner_id: str) -> int:
+    """Fence a tenant's queued/running jobs while retaining historical jobs.
+
+    Clearing the claim token ensures an in-flight worker cannot commit a result
+    after cancellation via finish_job or retry_job.
+    """
+    if not isinstance(owner_id, str) or not owner_id:
+        raise ValueError('Owner is required')
+    now = _iso(_now_dt())
+    with _db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        cursor = con.execute('''UPDATE jobs SET status='failed',
+            error_code='google_disconnected', result_json=NULL,
+            next_run_at=NULL, lease_until=NULL, claim_token=NULL, updated_at=?
+            WHERE owner_id=? AND status IN ('queued', 'running')''',
+            (now, owner_id))
+    return cursor.rowcount

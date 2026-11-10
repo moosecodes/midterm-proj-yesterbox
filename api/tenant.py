@@ -1,12 +1,19 @@
 """Session-authenticated, read-only tenant API. Never accepts identity from headers."""
 import json
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
 from api.account_store import load_credentials, CredentialStoreError, CredentialDecryptionError
 from api import session_store
 from api.web_auth import require_csrf
 from api.jobs import create_job, get_owned_job, list_owned_jobs
 
 router = APIRouter(prefix="/api/v2", tags=["account-api"])
+
+
+class DisconnectGoogleRequest(BaseModel):
+    confirm: Literal['DISCONNECT']
+
 
 def current_user(request: Request):
     try:
@@ -37,6 +44,25 @@ def user_gmail_service(user_id: str):
         raise HTTPException(503, "Google credential storage unavailable") from exc
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(409, "Stored Google connection is invalid; reconnect Google") from exc
+
+@router.post("/account/disconnect-google")
+def disconnect_google_connection(
+    payload: DisconnectGoogleRequest,
+    request: Request,
+    user_id: str = Depends(current_user),
+):
+    """Explicit disconnect, preserving existing Gmail content and local drafts."""
+    require_csrf(request)
+    from api.google_disconnect import disconnect_account
+    from api.account_store import CredentialStoreError
+    try:
+        result = disconnect_account(user_id)
+    except CredentialStoreError as exc:
+        raise HTTPException(503, "Google credential storage unavailable") from exc
+    session_store.revoke_user(user_id)
+    request.session.clear()
+    return result
+
 
 @router.get("/inbox")
 def inbox(user_id: str = Depends(current_user)):
