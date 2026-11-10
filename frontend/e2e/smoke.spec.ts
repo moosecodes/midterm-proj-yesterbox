@@ -8,6 +8,13 @@ test.describe('Yesterbox browser smoke tests', () => {
       errors.push(error.message)
     })
 
+    // This browser smoke test is intentionally unauthenticated and offline.
+    await page.route('**/auth/me', route => route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ detail: 'Not authenticated' }),
+    }))
+
     await page.goto('/')
 
     await expect(page.locator('body')).toBeVisible()
