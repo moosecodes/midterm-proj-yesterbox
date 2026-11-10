@@ -16,6 +16,7 @@ from api import (
 )
 from api.jobs import create_job, claim_next, finish_job, get_owned_job
 from api.tenant import install_tenant_api
+from tools.deletion_registry import deleted_ids
 
 
 @pytest.fixture
@@ -29,6 +30,7 @@ def env(tmp_path, monkeypatch):
     }.items():
         monkeypatch.setenv(name, str(tmp_path / file))
     monkeypatch.setenv('YESTERBOX_TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('YESTERBOX_DELETION_REGISTRY_DB', str(tmp_path / 'separate-registry' / 'registry.sqlite3'))
     alice = account_store.get_or_create_user('alice-example-sub')
     bob = account_store.get_or_create_user('bob-example-sub')
     account_store.store_credentials(alice, '{"refresh_token":"ALICE_TEST_ONLY"}')
@@ -132,6 +134,8 @@ def test_deletion_cleans_owned_databases_fences_workers_keeps_other_account(env,
                               (alice,)).fetchone()[0] == 0
             assert db.execute(f'SELECT COUNT(*) FROM {table} WHERE owner_id=?',
                               (bob,)).fetchone()[0] == 1
+    assert alice in deleted_ids()
+    assert bob not in deleted_ids()
     assert not account_store.account_is_usable(alice)
     assert account_store.account_is_usable(bob)
     assert get_owned_job(jb, bob) is not None
@@ -230,3 +234,15 @@ def test_mark_deleting_blocks_login_and_new_local_writes_before_cleanup(env):
     with account_store._db() as db:
         assert db.execute('SELECT deletion_state FROM users WHERE id=?',
                           (alice,)).fetchone()[0] == 'deleting'
+
+
+def test_unavailable_independent_registry_fails_closed(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    monkeypatch.delenv('YESTERBOX_DELETION_REGISTRY_DB')
+    csrf = _login(client)
+    response = _delete(client, csrf)
+    assert response.status_code == 503
+    assert not account_store.account_is_usable(alice)
+    with account_store._db() as con:
+        assert con.execute('SELECT deletion_state FROM users WHERE id=?', (alice,)).fetchone()[0] == 'deleting'

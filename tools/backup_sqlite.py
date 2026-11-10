@@ -4,6 +4,7 @@ For a coordinated snapshot of all SQLite files, STOP API and worker first.
 This tool does not back up encryption keys or OAuth client configuration.
 """
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -13,7 +14,9 @@ import shutil
 import sqlite3
 import stat
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+
+from tools.deletion_registry import deleted_ids, seed_from_current_accounts
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / '.yesterbox_cache'
@@ -74,10 +77,12 @@ def _paths(env):
     return {key: Path(env.get(var, str(CACHE / default))) for key, (var, default) in DATABASES.items()}
 
 
-def create_backup(backup_root, *, env=None, require_all=False, keep=None, now=None):
+def create_backup(backup_root, *, env=None, require_all=False, keep=None, max_age_days=None, now=None):
     env = os.environ if env is None else env
     if keep is not None and keep < 1:
         raise ValueError('Retention count must be at least one')
+    if max_age_days is not None and max_age_days < 1:
+        raise ValueError('Retention age must be at least one day')
     backup_root = _private_dir(backup_root)
     sources = _paths(env)
     if backup_root.resolve() == CACHE.resolve() or backup_root.resolve().is_relative_to(CACHE.resolve()):
@@ -121,12 +126,25 @@ def create_backup(backup_root, *, env=None, require_all=False, keep=None, now=No
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    # Prune only after a verified, successful new backup, and only tool-named directories.
-    if keep is not None:
+    # Prune only after a verified new backup; never touch unrecognized paths.
+    # Keep the newest `keep` local snapshots; when age is also given, retain
+    # recent snapshots even if more than `keep`. Always preserve the newest.
+    if keep is not None or max_age_days is not None:
         candidates = sorted((x for x in backup_root.iterdir()
                              if x.is_dir() and not x.is_symlink() and
                              re.fullmatch(r'yesterbox-backup-\d{8}T\d{12}Z', x.name)), reverse=True)
-        for old in candidates[keep:]:
+        min_keep = keep if keep is not None else 1
+        cutoff = instant - timedelta(days=max_age_days) if max_age_days is not None else None
+        for i, old in enumerate(candidates):
+            if i < min_keep:
+                continue
+            if cutoff is not None:
+                try:
+                    stamp = datetime.strptime(old.name[len(SNAPSHOT_PREFIX):], '%Y%m%dT%H%M%S%fZ').replace(tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+                if stamp >= cutoff:
+                    continue
             verify_backup(old)  # Never delete unknown or corrupt backup automatically.
             shutil.rmtree(old)
     return target
@@ -155,9 +173,61 @@ def verify_backup(snapshot):
     return manifest
 
 
-def stage_restore(snapshot, dest):
+# Fixed ownership map: do not infer ownership in legacy/unowned tables.
+OWNER_TABLES = {
+    'accounts': (('users', 'id'), ('google_credentials', 'user_id')),
+    'jobs': (('jobs', 'owner_id'),),
+    'draft_ledger': (
+        ('draft_approvals', 'user_id'), ('draft_message_approvals', 'user_id'),
+        ('local_reply_previews', 'user_id'),
+    ),
+    'sessions': (('browser_sessions', 'user_id'),),
+    'usage': (('openai_usage', 'owner_id'), ('ai_budget_reservations', 'owner_id')),
+}
+
+
+def _assert_deletion_safe(db_dir, manifest, registry_path):
+    """Refuse staging old snapshots that would resurrect deleted users/data.
+
+    Registry is independent of the snapshot and must be retained across
+    disaster recovery. Never silently replace it with an empty registry.
+    """
+    ids = deleted_ids(registry=registry_path)  # Required, even when empty.
+    entries = manifest['databases']
+    if ids and 'accounts' not in entries:
+        raise ValueError('Restore lacks accounts database needed to preserve deletion tombstones')
+    if not ids:
+        return
+    for name, tables in OWNER_TABLES.items():
+        if name not in entries:
+            continue
+        source = Path(db_dir) / entries[name]['file']
+        with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as db:
+            db.execute('PRAGMA query_only=ON')
+            present = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if name == 'accounts':
+                if 'deleted_account_ids' not in present:
+                    raise ValueError('Restore lacks persistent deletion tombstones')
+                recorded = {row[0] for row in db.execute('SELECT user_id FROM deleted_account_ids')}
+                if not ids.issubset(recorded):
+                    raise ValueError('Restore would lose newer account deletion tombstones')
+            for table, owner_col in tables:
+                if table not in present:
+                    continue
+                # Fail closed on schema drift; never assume an unknown owner field.
+                columns = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+                if owner_col not in columns:
+                    raise ValueError('Unexpected account ownership schema in restore')
+                for user_id in ids:
+                    if db.execute(f'SELECT 1 FROM {table} WHERE {owner_col}=? LIMIT 1',
+                                  (user_id,)).fetchone():
+                        raise ValueError('Restore would resurrect deleted account data')
+
+
+def stage_restore(snapshot, dest, *, deletion_registry):
     # Restore always stages into a new directory; never overwrites production files.
     manifest = verify_backup(snapshot)
+    _assert_deletion_safe(Path(snapshot), manifest, deletion_registry)
     dest = Path(dest)
     if dest.exists() or dest.is_symlink():
         raise FileExistsError('Restore destination must not exist')
@@ -173,6 +243,9 @@ def stage_restore(snapshot, dest):
             shutil.copyfile(source, target, follow_symlinks=False)
             target.chmod(0o600)
             _verify_sqlite(target)
+            if _hash(target) != info['sha256']:
+                raise ValueError('Staged restore checksum mismatch')
+        _assert_deletion_safe(staging, manifest, deletion_registry)
         shutil.copyfile(Path(snapshot) / 'manifest.json', staging / 'manifest.json')
         (staging / 'manifest.json').chmod(0o600)
         staging.rename(dest)
@@ -188,23 +261,31 @@ def main(argv=None):
     backup = sub.add_parser('backup', help='Back up currently configured SQLite databases')
     backup.add_argument('--dest', required=True, type=Path, help='Root folder OUTSIDE live SQLite storage')
     backup.add_argument('--require-all', action='store_true', help='Fail if any of eight databases are missing')
-    backup.add_argument('--keep', type=int, help='Keep newest N verified snapshots (optional)')
+    backup.add_argument('--keep', type=int, help='Keep newest N verified local snapshots (optional)')
+    backup.add_argument('--max-age-days', type=int, help='Prune verified local snapshots older than N days, retaining newest')
     verify = sub.add_parser('verify', help='Verify checksum and integrity of all snapshot databases')
     verify.add_argument('snapshot', type=Path)
     restore = sub.add_parser('restore-staging', help='Extract into new directory, never into live data')
     restore.add_argument('snapshot', type=Path)
     restore.add_argument('--dest', required=True, type=Path)
+    restore.add_argument('--deletion-registry', required=True, type=Path, help='Independent persistent registry, NOT from the old backup')
+    seed = sub.add_parser('seed-deletion-registry', help='Initialize registry from TRUSTED current live accounts DB')
+    seed.add_argument('--current-accounts-db', type=Path, required=True)
+    seed.add_argument('--deletion-registry', type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == 'backup':
-            path = create_backup(args.dest, require_all=args.require_all, keep=args.keep)
+            path = create_backup(args.dest, require_all=args.require_all, keep=args.keep, max_age_days=args.max_age_days)
             print(f'Backup verified: {path}')
         elif args.command == 'verify':
             manifest = verify_backup(args.snapshot)
             print(f"Verified {len(manifest['databases'])} SQLite databases")
-        else:
-            path = stage_restore(args.snapshot, args.dest)
+        elif args.command == 'restore-staging':
+            path = stage_restore(args.snapshot, args.dest, deletion_registry=args.deletion_registry)
             print(f'Staged restore verified: {path}')
+        else:
+            count = seed_from_current_accounts(args.current_accounts_db, registry=args.deletion_registry)
+            print(f'Deletion registry synchronized from trusted accounts DB: {count} IDs')
     except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as exc:
         print(f'Backup operation failed: {type(exc).__name__}: {exc}')
         return 1

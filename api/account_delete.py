@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from api import account_store, draft_ledger, jobs, session_store, usage
 from api.google_disconnect import _revoke_google_token
+from tools.deletion_registry import record_deleted_id, contains_deleted_id
 
 
 class AccountCleanupFailed(RuntimeError):
@@ -41,6 +42,9 @@ def _remove_owned(con, table: str, column: str, user_id: str) -> int:
 
 def _sweep_owned(user_id: str) -> dict[str, int]:
     """Idempotent cleanup. Locks account DB to fence scoped writes until done."""
+    # Never permanently erase rows without a separately durable restoration fence.
+    if not contains_deleted_id(user_id):
+        raise AccountCleanupFailed('Independent deletion registry is missing the account')
     counts: dict[str, int] = {}
     with account_store._db() as account_con:
         account_con.execute('BEGIN IMMEDIATE')
@@ -93,6 +97,8 @@ def delete_account(user_id: str) -> dict:
     credentials_json = None
     connected = False
     try:
+        # Record before cleanup: a failed registry write leaves access disabled.
+        record_deleted_id(user_id)
         session_store.revoke_user(user_id)
         jobs.cancel_owned_jobs(user_id)
         credentials_json, connected = account_store.take_credentials_for_disconnect(user_id)
