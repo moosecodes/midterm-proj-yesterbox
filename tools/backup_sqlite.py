@@ -16,7 +16,13 @@ import stat
 import tempfile
 from datetime import datetime, timezone, timedelta
 
-from tools.deletion_registry import deleted_ids, seed_from_current_accounts
+# The production backup job mounts this directory at /tools and imports
+# backup_sqlite as a top-level module. The application and tests import it as
+# tools.backup_sqlite. Support both layouts without altering restore checks.
+if __package__:
+    from tools.deletion_registry import deleted_ids, seed_from_current_accounts
+else:
+    from deletion_registry import deleted_ids, seed_from_current_accounts
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / '.yesterbox_cache'

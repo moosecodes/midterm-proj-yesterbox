@@ -5,6 +5,8 @@ COPY requirements.txt requirements-api.txt requirements-auth.txt requirements-we
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-api.txt -r requirements-auth.txt -r requirements-web-auth.txt
 # Copy only runtime code; never copy the complete build context.
 COPY api/ ./api/
+# api.account_delete imports this module at startup even while deletion is disabled.
+COPY tools/deletion_registry.py ./tools/deletion_registry.py
 COPY *.py ./
 # Dedicated unprivileged application identity.
 RUN groupadd --gid 10001 yesterbox \

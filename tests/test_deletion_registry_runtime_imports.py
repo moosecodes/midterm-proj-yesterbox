@@ -1,0 +1,28 @@
+"""Deployment contract tests for the independent deletion registry."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+
+def test_backup_container_top_level_import(tmp_path):
+    # Scheduled backups mount repository tools/ as /tools and insert that path
+    # into sys.path, then import backup_sqlite at the top level.
+    tools_dir = Path(__file__).resolve().parents[1] / "tools"
+    env = dict(os.environ)
+    env.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); "
+         "import backup_sqlite; "
+         "assert callable(backup_sqlite.create_backup)",
+         str(tools_dir)],
+        cwd=tmp_path, env=env, capture_output=True, text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_dockerfile_copies_registry_used_by_api():
+    dockerfile = (Path(__file__).resolve().parents[1] / "deploy" / "Dockerfile").read_text()
+    assert "COPY tools/deletion_registry.py ./tools/deletion_registry.py" in dockerfile
