@@ -94,8 +94,13 @@ def delete_account(user_id: str) -> dict:
     """
     if not isinstance(user_id, str) or not user_id:
         raise AccountCleanupFailed('Invalid owner')
-    if not account_store.mark_account_deleting(user_id):
-        raise AccountCleanupFailed('Account is absent or deletion already started')
+    try:
+        if not account_store.mark_account_deleting(user_id):
+            raise AccountCleanupFailed('Account is absent or deletion already started')
+    except account_store.GmailWriteFenceUnavailable as exc:
+        # Do not start cleanup if an in-flight provider write cannot be fenced.
+        # The account remains active; an operator may safely retry later.
+        raise AccountCleanupFailed('Unable to safely begin account deletion') from exc
     # These operations must never trigger a Google write or create a draft.
     # Google credential removal happens first; remote revocation is best effort.
     credentials_json = None

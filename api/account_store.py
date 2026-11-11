@@ -5,6 +5,9 @@ from a server-verified session, never from client-provided identity headers.
 """
 
 import os
+import fcntl
+import hashlib
+import stat
 from contextlib import contextmanager
 import time
 import sqlite3
@@ -14,6 +17,7 @@ from uuid import uuid4
 from cryptography.fernet import Fernet, InvalidToken
 
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / '.yesterbox_cache' / 'accounts.sqlite3'
+GMAIL_FENCE_WAIT_SECONDS = 15
 
 
 class CredentialStoreError(Exception):
@@ -26,6 +30,87 @@ class CredentialDecryptionError(CredentialStoreError):
 
 class AccountDeletionInProgress(CredentialStoreError):
     """Account deletion has begun; account-owned writes are forbidden."""
+
+
+class GmailWriteFenceUnavailable(CredentialStoreError):
+    """Cannot establish the cross-process external-write/deletion barrier."""
+
+
+def _gmail_fence_path(user_id: str) -> Path:
+    """Use the shared accounts volume, not process-local /tmp or API memory."""
+    if not isinstance(user_id, str) or not user_id:
+        raise ValueError('Account owner required')
+    accounts = Path(os.environ.get('YESTERBOX_ACCOUNTS_DB', str(DEFAULT_PATH)))
+    directory = accounts.parent / '.gmail-write-fences'
+    if directory.is_symlink():
+        raise GmailWriteFenceUnavailable('Unsafe Gmail write-fence directory')
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        meta = directory.lstat()
+        permissions = stat.S_IMODE(meta.st_mode)
+        # Host Docker volumes may inherit setgid from a parent directory;
+        # allow that bit only when group/other have no access whatsoever.
+        if (not stat.S_ISDIR(meta.st_mode) or permissions & 0o077
+                or (permissions & 0o700) != 0o700):
+            raise GmailWriteFenceUnavailable('Gmail write-fence directory must be private')
+    except OSError as exc:
+        raise GmailWriteFenceUnavailable('Gmail write-fence directory unavailable') from exc
+    return directory / (hashlib.sha256(user_id.encode('utf-8')).hexdigest() + '.lock')
+
+
+@contextmanager
+def gmail_write_fence(user_id: str):
+    """Serialize Gmail draft writes with deletion across API processes/threads.
+
+    Unlike an accounts SQLite write transaction, the per-account OS advisory
+    lock may be held during a provider request. The deletion barrier obtains
+    the same lock BEFORE committing deletion_state='deleting'. No remote write
+    can outlive that committed barrier. The underlying accounts volume MUST be
+    shared among API processes; multiple hosts need a distributed alternative.
+
+    Lock files must never be unlinked: another waiter may hold their inode.
+    A killed process releases its advisory lock automatically.
+    """
+    path = _gmail_fence_path(user_id)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0)
+    flags |= getattr(os, 'O_CLOEXEC', 0)
+    fd = None
+    locked = False
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise GmailWriteFenceUnavailable('Gmail write-fence unavailable') from exc
+    try:
+        try:
+            info = os.fstat(fd)
+        except OSError as exc:
+            raise GmailWriteFenceUnavailable('Gmail write-fence unavailable') from exc
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) != 0o600):
+            raise GmailWriteFenceUnavailable('Unsafe Gmail write-fence file')
+        # Bound the wait: if Gmail hangs, deletion must fail closed, not proceed.
+        deadline = time.monotonic() + GMAIL_FENCE_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except BlockingIOError as exc:
+                if time.monotonic() >= deadline:
+                    raise GmailWriteFenceUnavailable('Gmail write-fence busy') from exc
+                time.sleep(0.05)
+            except OSError as exc:
+                raise GmailWriteFenceUnavailable('Gmail write-fence unavailable') from exc
+        # Recheck the account *after* acquiring the mutex. Initial session
+        # authorization may predate another request's deletion barrier.
+        with account_write_scope(user_id):
+            pass
+        yield
+    finally:
+        if locked:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
 
 
 def _cipher():
@@ -187,11 +272,18 @@ def mark_account_deleting(user_id: str) -> bool:
     The deletion_state remains 'deleting' if a later cleanup step fails,
     allowing safe operator-only retries without reactivating sessions.
     """
-    with _db() as con:
-        con.execute('BEGIN IMMEDIATE')
-        cursor = con.execute("UPDATE users SET deletion_state='deleting' "
-                             "WHERE id=? AND deletion_state='active'", (user_id,))
-        return cursor.rowcount == 1
+    # Deletion waits for an in-flight Gmail create/update to finish BEFORE
+    # committing its access barrier. The lock is released immediately after
+    # the transition; subsequent Gmail writes fail on the state recheck.
+    try:
+        with gmail_write_fence(user_id):
+            with _db() as con:
+                con.execute('BEGIN IMMEDIATE')
+                cursor = con.execute("UPDATE users SET deletion_state='deleting' "
+                                     "WHERE id=? AND deletion_state='active'", (user_id,))
+                return cursor.rowcount == 1
+    except AccountDeletionInProgress:
+        return False
 
 
 def finish_account_deletion(user_id: str) -> None:

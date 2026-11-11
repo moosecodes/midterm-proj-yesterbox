@@ -56,6 +56,7 @@ class FailingOperation:
 @pytest.fixture(autouse=True)
 def setup(monkeypatch, tmp_path):
     monkeypatch.setenv('YESTERBOX_DRAFT_LEDGER_DB',str(tmp_path / 'ledger.db'))
+    monkeypatch.setenv('YESTERBOX_ACCOUNTS_DB',str(tmp_path / 'accounts.sqlite3'))
     monkeypatch.setenv('YESTERBOX_TOKEN_ENCRYPTION_KEY',Fernet.generate_key().decode())
     monkeypatch.setattr(dr, 'require_csrf', lambda request: None)
 

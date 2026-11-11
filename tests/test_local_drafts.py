@@ -7,6 +7,7 @@ from api import local_drafts
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv('YESTERBOX_DRAFT_LEDGER_DB', str(tmp_path / 'ledger.sqlite3'))
+    monkeypatch.setenv('YESTERBOX_ACCOUNTS_DB', str(tmp_path / 'accounts.sqlite3'))
     monkeypatch.setenv('YESTERBOX_TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
 
 

@@ -3,6 +3,8 @@
 Never calls Gmail messages.send or drafts.send. Does not import the CLI global service.
 """
 import base64
+from contextlib import contextmanager
+from contextlib import contextmanager
 import os
 import re
 import threading
@@ -17,7 +19,7 @@ from googleapiclient.errors import HttpError
 from api.tenant import current_user, user_gmail_service
 from api.web_auth import require_csrf
 from api.message_detail import _body_text_with_status, _MAX_BODY_CHARS
-from api import draft_ledger, local_drafts
+from api import account_store, draft_ledger, local_drafts
 
 router = APIRouter(prefix="/api/v2", tags=["draft-review"])
 _ID = re.compile(r"^[a-fA-F0-9]{8,32}$")
@@ -393,6 +395,30 @@ def _reply_subject(subject):
     return subject if subject.lower().startswith("re:") else "Re: " + (subject or "(No subject)")
 
 
+@contextmanager
+def _gmail_write_allowed(user_id):
+    """Fail safely if account deletion wins the cross-process write fence."""
+    try:
+        with account_store.gmail_write_fence(user_id):
+            yield
+    except account_store.AccountDeletionInProgress as exc:
+        raise HTTPException(409, "Account deletion in progress; no Gmail draft was written") from exc
+    except account_store.GmailWriteFenceUnavailable as exc:
+        raise HTTPException(503, "Unable to verify account write safety; no Gmail draft was written") from exc
+
+
+@contextmanager
+def _gmail_write_allowed(user_id):
+    """Fail safely if account deletion wins the cross-process write fence."""
+    try:
+        with account_store.gmail_write_fence(user_id):
+            yield
+    except account_store.AccountDeletionInProgress as exc:
+        raise HTTPException(409, "Account deletion in progress; no Gmail draft was written") from exc
+    except account_store.GmailWriteFenceUnavailable as exc:
+        raise HTTPException(503, "Unable to verify account write safety; no Gmail draft was written") from exc
+
+
 @router.post("/drafts/save", status_code=201)
 def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(current_user)):
     require_csrf(request)
@@ -412,7 +438,7 @@ def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(cu
     lock_id = (user_id, payload.message_id)
     with _locks_guard:
         lock = _locks.setdefault(lock_id, threading.Lock())
-    with lock:
+    with lock, _gmail_write_allowed(user_id):
         context = _reply_context(service, payload.message_id)
         _allow_new_message_approval(user_id, context)
         _no_draft_in_thread(service, context["thread_id"])
@@ -481,7 +507,7 @@ def update_saved_draft(payload: SaveRequest, request: Request,
     key = (user_id, context['thread_id'])
     with _locks_guard:
         lock = _locks.setdefault(key, threading.Lock())
-    with lock:
+    with lock, _gmail_write_allowed(user_id):
         records = draft_ledger.approvals_in_thread(user_id, context['thread_id'])
         matches = [a for a in records if a['message_id'] == payload.message_id]
         if (len(matches) != 1 or len(records) != 1

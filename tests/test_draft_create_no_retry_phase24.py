@@ -9,6 +9,7 @@ from api import draft_review as dr
 @pytest.fixture(autouse=True)
 def isolate_ledger(monkeypatch, tmp_path):
     monkeypatch.setenv("YESTERBOX_DRAFT_LEDGER_DB", str(tmp_path / "draft_ledger.sqlite3"))
+    monkeypatch.setenv("YESTERBOX_ACCOUNTS_DB", str(tmp_path / "accounts.sqlite3"))
 
 
 def _context():
