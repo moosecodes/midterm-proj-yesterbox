@@ -63,7 +63,12 @@ def assess_inbox(df, mailbox_email=None):
     cache = None
     print("\n=== ASSESSING ALL FETCHED EMAILS ===")
 
-    if os.getenv("YESTERBOX_DISABLE_CACHE") != "1":
+    # The legacy cache table has no owner_id, so it cannot participate in
+    # verified account deletion. In multi-user mode, never read or write it.
+    # Standalone CLI behavior remains unchanged; per-account caching must use
+    # a separately owner-scoped store with audited deletion semantics.
+    if (os.getenv("YESTERBOX_DISABLE_CACHE") != "1"
+            and os.getenv("YESTERBOX_MULTIUSER") != "1"):
         try:
             mailbox = mailbox_email or get_gmail_service().users().getProfile(userId="me").execute()["emailAddress"]
             cache = AssessmentCache(mailbox, model=MODEL)

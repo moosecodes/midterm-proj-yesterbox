@@ -193,16 +193,75 @@ class CacheTests(unittest.TestCase):
         dataframe = Mock()
         dataframe.__len__ = Mock(return_value=1)
         dataframe.iterrows = row_iter
-        with redirect_stdout(io.StringIO()) as out:
-            first = ns["assess_inbox"](
-                dataframe, mailbox_email="owner@example.org"
-            )
-            second = ns["assess_inbox"](
-                dataframe, mailbox_email="owner@example.org"
-            )
+        # Explicitly test standalone CLI mode: other suites may configure the
+        # process for multi-user mode, where legacy caching must be disabled.
+        with patch.dict(os.environ, {
+            "YESTERBOX_MULTIUSER": "0",
+            "YESTERBOX_DISABLE_CACHE": "0",
+        }):
+            with redirect_stdout(io.StringIO()) as out:
+                first = ns["assess_inbox"](
+                    dataframe, mailbox_email="owner@example.org"
+                )
+                second = ns["assess_inbox"](
+                    dataframe, mailbox_email="owner@example.org"
+                )
         self.assertEqual(first, second)
         self.assertEqual(model.call_count, 1)
         self.assertIn("1 reused, 0 assessed live", out.getvalue())
+
+    def test_multiuser_mode_never_opens_existing_unowned_cache(self):
+        # Old cache entries may contain private assessment summaries but lack
+        # an owner column. They must never be read in multi-user mode.
+        row = email_row()
+        c = self.cache()
+        c.put("m1", row, example_assessment())
+        c.close()
+        before = self.path.read_bytes()
+
+        tree = ast.parse((ROOT / "gmail_drafts.py").read_text(encoding="utf-8"))
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                  and n.name == "assess_inbox")
+        model = Mock(return_value=example_assessment())
+        cache_factory = Mock(side_effect=AssertionError("Legacy cache opened"))
+        ns = {
+            "AssessmentCache": cache_factory,
+            "MODEL": "gpt-4o-mini",
+            "assess_email": model,
+        }
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])),
+                     str(ROOT / "gmail_drafts.py"), "exec"), ns)
+        df = Mock()
+        df.__len__ = Mock(return_value=1)
+        df.iterrows = lambda: iter([("m1", row)])
+
+        with patch.dict(os.environ, {"YESTERBOX_MULTIUSER": "1", "YESTERBOX_DISABLE_CACHE": "0"}):
+            with redirect_stdout(io.StringIO()):
+                assert ns["assess_inbox"](df, mailbox_email="owner@example.org") == {"m1": example_assessment()}
+                assert ns["assess_inbox"](df, mailbox_email="owner@example.org") == {"m1": example_assessment()}
+
+        cache_factory.assert_not_called()
+        self.assertEqual(model.call_count, 2)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_multiuser_mode_never_creates_unowned_cache(self):
+        tree = ast.parse((ROOT / "gmail_drafts.py").read_text(encoding="utf-8"))
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                  and n.name == "assess_inbox")
+        cache_factory = Mock(side_effect=AssertionError("Legacy cache opened"))
+        model = Mock(return_value=example_assessment())
+        ns = {"AssessmentCache": cache_factory, "MODEL": "gpt-4o-mini", "assess_email": model}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])),
+                     str(ROOT / "gmail_drafts.py"), "exec"), ns)
+        df = Mock()
+        df.__len__ = Mock(return_value=1)
+        df.iterrows = lambda: iter([("m1", email_row())])
+        with patch.dict(os.environ, {"YESTERBOX_MULTIUSER": "1", "YESTERBOX_DISABLE_CACHE": "0"}):
+            with redirect_stdout(io.StringIO()):
+                ns["assess_inbox"](df, mailbox_email="owner@example.org")
+        cache_factory.assert_not_called()
+        model.assert_called_once()
+        self.assertFalse(self.path.exists())
 
     def test_disable_cache_forces_live_assessment(self):
         tree = ast.parse((ROOT / "gmail_drafts.py").read_text(encoding="utf-8"))
