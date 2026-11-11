@@ -48,11 +48,16 @@ def env(tmp_path, monkeypatch):
             if Key in self.objects:
                 raise AssertionError('Append-only objects must never overwrite')
             self.objects[Key] = Body
-        def get_object(self, *, Bucket, Key):
+        def get_bucket_versioning(self, *, Bucket):
+            return {'Status': 'Enabled'}
+        def get_object(self, *, Bucket, Key, VersionId=None):
+            if VersionId not in (None, 'v1'):
+                raise ValueError('Unexpected version')
             return {'Body': io.BytesIO(self.objects[Key])}
-        def list_objects_v2(self, *, Bucket, Prefix, **kw):
-            return {'Contents': [{'Key': k} for k in self.objects if k.startswith(Prefix)],
-                    'IsTruncated': False}
+        def list_object_versions(self, *, Bucket, Prefix, **kw):
+            return {'Versions': [{'Key': k, 'VersionId': 'v1'}
+                                 for k in self.objects if k.startswith(Prefix)],
+                    'DeleteMarkers': [], 'IsTruncated': False}
 
     remote = FakeRemote()
     monkeypatch.setattr(offsite, '_client', lambda: remote)

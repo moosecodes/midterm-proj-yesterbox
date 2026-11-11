@@ -6,8 +6,11 @@ Objects MUST NOT be covered by ordinary 30-day database backup retention.
 
 The off-site store is an independently administered recovery authority. A
 successful PUT is not enough: the exact new object must also be read back.
-At restore time the complete off-site set is reconciled with the local registry
-BEFORE any backed-up database is staged.
+At restore time, complete OBJECT-VERSION history is checked for delete markers
+and overwrites, and then reconciled before any backed-up database is staged.
+Anomalies require operator review; the application must not auto-restore them.
+Versioning is NOT immutable, and cannot detect permanent removal of all versions
+without an independent recovery anchor.
 """
 from __future__ import annotations
 
@@ -103,8 +106,24 @@ def _verify_record(key, data):
         raise OffsiteRegistryError('Invalid off-site deletion record') from exc
 
 
-def _read_object(client, bucket, key):
-    result = client.get_object(Bucket=bucket, Key=key)
+def _require_bucket_versioning(client, bucket):
+    """Do not publish/recover under a suspended or unversioned bucket.
+
+    Versioning is an additional recovery control, not an immutable record.
+    """
+    try:
+        status = client.get_bucket_versioning(Bucket=bucket).get('Status')
+    except Exception as exc:
+        raise OffsiteRegistryError('Cannot verify deletion registry bucket versioning') from exc
+    if status != 'Enabled':
+        raise OffsiteRegistryError('Deletion registry bucket versioning must be Enabled')
+
+
+def _read_object(client, bucket, key, *, version_id=None):
+    kwargs = {'Bucket': bucket, 'Key': key}
+    if version_id is not None:
+        kwargs['VersionId'] = version_id
+    result = client.get_object(**kwargs)
     body = result['Body']
     try:
         content = body.read(MAX_OBJECT_BYTES + 1)
@@ -114,7 +133,7 @@ def _read_object(client, bucket, key):
 
 
 def publish_deleted_id(user_id, *, client=None):
-    """Append and confirm remote durability. Never overwrite a prior marker."""
+    """Append and confirm remote durability, refusing unversioned storage."""
     uid = _validate_id(user_id)
     bucket, _, _ = _configuration()
     if client is None:
@@ -122,6 +141,7 @@ def publish_deleted_id(user_id, *, client=None):
     key = PREFIX + _digest(uid) + '/' + uuid.uuid4().hex
     data = _record_bytes(uid, int(time.time()))
     try:
+        _require_bucket_versioning(client, bucket)
         client.put_object(Bucket=bucket, Key=key, Body=data,
                           ContentType='application/json', CacheControl='no-store')
         verified_id = _read_object(client, bucket, key)
@@ -132,39 +152,92 @@ def publish_deleted_id(user_id, *, client=None):
     return key
 
 
+def _check_version_entry(item):
+    """Require a stable, exact object version locator on every listing item."""
+    if not isinstance(item, dict):
+        raise OffsiteRegistryError('Malformed deletion registry version entry')
+    key = item.get('Key')
+    version = item.get('VersionId')
+    if (not isinstance(key, str) or not key.startswith(PREFIX)
+            or key.endswith('/') or not isinstance(version, str)
+            or not version):
+        raise OffsiteRegistryError('Invalid object version inside deletion registry prefix')
+    return key, version
+
+
 def remote_deleted_ids(*, client=None):
-    """Fetch every remote record; errors and incomplete listings fail closed."""
+    """Verify all historical versions, never just the visible current objects.
+
+    Each application object key is append-only and has exactly one version.
+    A delete marker or overwrite is an integrity incident: older versions can
+    be recovered by an operator, but an automatic restore MUST fail closed.
+    The result cannot reveal history whose versions were all permanently
+    deleted; an independently protected anchor is still required.
+    """
     bucket, _, _ = _configuration()
     if client is None:
         client = _client()
     ids = set()
-    continuation = None
-    seen_tokens = set()
+    seen_entries = set()
+    key_versions = {}
+    delete_markers = set()
+    cursor = None
+    visited_cursors = set()
     n = 0
     try:
+        _require_bucket_versioning(client, bucket)
         while True:
             kwargs = {'Bucket': bucket, 'Prefix': PREFIX, 'MaxKeys': 1000}
-            if continuation:
-                kwargs['ContinuationToken'] = continuation
-            response = client.list_objects_v2(**kwargs)
-            for item in response.get('Contents', []):
-                key = item['Key']
-                if not key.startswith(PREFIX) or key.endswith('/'):
-                    raise OffsiteRegistryError('Invalid object inside deletion registry prefix')
+            if cursor is not None:
+                kwargs['KeyMarker'] = cursor[0]
+                if cursor[1] is not None:
+                    kwargs['VersionIdMarker'] = cursor[1]
+            response = client.list_object_versions(**kwargs)
+            if not isinstance(response, dict):
+                raise OffsiteRegistryError('Malformed deletion registry version listing')
+            for item in response.get('Versions', []):
+                key, version = _check_version_entry(item)
+                entry = (key, version)
+                if entry in seen_entries:
+                    raise OffsiteRegistryError('Duplicate off-site registry version entry')
+                seen_entries.add(entry)
                 n += 1
                 if n > MAX_ENTRIES:
-                    raise OffsiteRegistryError('Deletion registry object count exceeds safety limit')
-                ids.add(_read_object(client, bucket, key))
+                    raise OffsiteRegistryError('Deletion registry version count exceeds safety limit')
+                key_versions[key] = key_versions.get(key, 0) + 1
+                ids.add(_read_object(client, bucket, key, version_id=version))
+            for item in response.get('DeleteMarkers', []):
+                key, version = _check_version_entry(item)
+                entry = (key, version)
+                if entry in seen_entries:
+                    raise OffsiteRegistryError('Duplicate off-site registry version entry')
+                seen_entries.add(entry)
+                n += 1
+                if n > MAX_ENTRIES:
+                    raise OffsiteRegistryError('Deletion registry version count exceeds safety limit')
+                delete_markers.add(key)
             if not response.get('IsTruncated', False):
+                # Refuse both normal deletes and overwrites rather than
+                # silently treating their history as a healthy append-only log.
+                if delete_markers:
+                    raise OffsiteRegistryError('Deletion markers found in off-site registry; operator review required')
+                if any(count != 1 for count in key_versions.values()):
+                    raise OffsiteRegistryError('Overwritten deletion registry objects found; operator review required')
                 return ids
-            continuation = response.get('NextContinuationToken')
-            if not continuation or continuation in seen_tokens:
-                raise OffsiteRegistryError('Incomplete off-site deletion registry listing')
-            seen_tokens.add(continuation)
+            next_key = response.get('NextKeyMarker')
+            next_version = response.get('NextVersionIdMarker')
+            if (not isinstance(next_key, str) or not next_key
+                    or (next_version is not None and not isinstance(next_version, str))):
+                raise OffsiteRegistryError('Incomplete off-site deletion registry version listing')
+            next_cursor = (next_key, next_version)
+            if next_cursor == cursor or next_cursor in visited_cursors:
+                raise OffsiteRegistryError('Incomplete off-site deletion registry version listing')
+            visited_cursors.add(next_cursor)
+            cursor = next_cursor
     except OffsiteRegistryError:
         raise
     except Exception as exc:
-        raise OffsiteRegistryError('Unable to verify complete off-site deletion registry') from exc
+        raise OffsiteRegistryError('Unable to verify complete off-site deletion registry versions') from exc
 
 
 def reconcile_local_registry(*, registry=None, client=None):
