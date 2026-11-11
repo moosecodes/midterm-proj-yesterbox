@@ -12,6 +12,7 @@ from __future__ import annotations
 from api import account_store, draft_ledger, jobs, session_store, usage
 from api.google_disconnect import _revoke_google_token
 from tools.deletion_registry import record_deleted_id, contains_deleted_id
+from tools.offsite_deletion_registry import publish_deleted_id, reconcile_local_registry
 
 
 class AccountCleanupFailed(RuntimeError):
@@ -42,6 +43,9 @@ def _remove_owned(con, table: str, column: str, user_id: str) -> int:
 
 def _sweep_owned(user_id: str) -> dict[str, int]:
     """Idempotent cleanup. Locks account DB to fence scoped writes until done."""
+    # Privileged reconciliation must independently verify remote history too;
+    # do not let a direct retry bypass the off-site durability requirement.
+    reconcile_local_registry()
     # Never permanently erase rows without a separately durable restoration fence.
     if not contains_deleted_id(user_id):
         raise AccountCleanupFailed('Independent deletion registry is missing the account')
@@ -97,8 +101,14 @@ def delete_account(user_id: str) -> dict:
     credentials_json = None
     connected = False
     try:
-        # Record before cleanup: a failed registry write leaves access disabled.
+        # Before any destructive cleanup, validate the complete remote history.
+        # If remote records disappeared, refuse to proceed or recreate them
+        # automatically. The account remains disabled for operator recovery.
+        reconcile_local_registry()
         record_deleted_id(user_id)
+        # A local SQLite commit is insufficient after total server loss.
+        # A unique remote marker must be published AND read back first.
+        publish_deleted_id(user_id)
         session_store.revoke_user(user_id)
         jobs.cancel_owned_jobs(user_id)
         credentials_json, connected = account_store.take_credentials_for_disconnect(user_id)

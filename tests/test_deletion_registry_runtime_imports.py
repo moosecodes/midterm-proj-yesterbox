@@ -26,3 +26,25 @@ def test_backup_container_top_level_import(tmp_path):
 def test_dockerfile_copies_registry_used_by_api():
     dockerfile = (Path(__file__).resolve().parents[1] / "deploy" / "Dockerfile").read_text()
     assert "COPY tools/deletion_registry.py ./tools/deletion_registry.py" in dockerfile
+
+
+def test_dockerfile_copies_offsite_registry_and_installs_s3_client():
+    root = Path(__file__).resolve().parents[1]
+    dockerfile = (root / 'deploy' / 'Dockerfile').read_text()
+    assert 'COPY tools/offsite_deletion_registry.py ./tools/offsite_deletion_registry.py' in dockerfile
+    assert 'requirements-offsite-registry.txt' in dockerfile
+    assert 'boto3' in (root / 'requirements-offsite-registry.txt').read_text()
+
+
+def test_backup_container_top_level_offsite_import(tmp_path):
+    tools_dir = Path(__file__).resolve().parents[1] / 'tools'
+    result = subprocess.run(
+        [sys.executable, '-c',
+         'import sys; sys.path.insert(0, sys.argv[1]); '
+         'import offsite_deletion_registry; '
+         'assert callable(offsite_deletion_registry.reconcile_local_registry)',
+         str(tools_dir)],
+        cwd=tmp_path, capture_output=True, text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

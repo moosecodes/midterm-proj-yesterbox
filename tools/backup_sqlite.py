@@ -230,8 +230,16 @@ def _assert_deletion_safe(db_dir, manifest, registry_path):
                         raise ValueError('Restore would resurrect deleted account data')
 
 
-def stage_restore(snapshot, dest, *, deletion_registry):
+def stage_restore(snapshot, dest, *, deletion_registry, verify_offsite=False):
     # Restore always stages into a new directory; never overwrites production files.
+    # Operators must set verify_offsite=True for production recovery; this
+    # reconciles the authoritative remote records before the local checks.
+    if verify_offsite or os.environ.get('YESTERBOX_ENV') == 'production':
+        if __package__:
+            from tools.offsite_deletion_registry import reconcile_local_registry
+        else:
+            from offsite_deletion_registry import reconcile_local_registry
+        reconcile_local_registry(registry=deletion_registry)
     manifest = verify_backup(snapshot)
     _assert_deletion_safe(Path(snapshot), manifest, deletion_registry)
     dest = Path(dest)
@@ -275,6 +283,7 @@ def main(argv=None):
     restore.add_argument('snapshot', type=Path)
     restore.add_argument('--dest', required=True, type=Path)
     restore.add_argument('--deletion-registry', required=True, type=Path, help='Independent persistent registry, NOT from the old backup')
+    restore.add_argument('--verify-offsite', action='store_true', help='Require complete live Spaces registry reconciliation before staging')
     seed = sub.add_parser('seed-deletion-registry', help='Initialize registry from TRUSTED current live accounts DB')
     seed.add_argument('--current-accounts-db', type=Path, required=True)
     seed.add_argument('--deletion-registry', type=Path, required=True)
@@ -287,7 +296,7 @@ def main(argv=None):
             manifest = verify_backup(args.snapshot)
             print(f"Verified {len(manifest['databases'])} SQLite databases")
         elif args.command == 'restore-staging':
-            path = stage_restore(args.snapshot, args.dest, deletion_registry=args.deletion_registry)
+            path = stage_restore(args.snapshot, args.dest, deletion_registry=args.deletion_registry, verify_offsite=args.verify_offsite)
             print(f'Staged restore verified: {path}')
         else:
             count = seed_from_current_accounts(args.current_accounts_db, registry=args.deletion_registry)

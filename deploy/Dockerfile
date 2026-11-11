@@ -1,12 +1,13 @@
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY requirements.txt requirements-api.txt requirements-auth.txt requirements-web-auth.txt ./
-RUN pip install --no-cache-dir -r requirements.txt -r requirements-api.txt -r requirements-auth.txt -r requirements-web-auth.txt
+COPY requirements.txt requirements-api.txt requirements-auth.txt requirements-web-auth.txt requirements-offsite-registry.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-api.txt -r requirements-auth.txt -r requirements-web-auth.txt -r requirements-offsite-registry.txt
 # Copy only runtime code; never copy the complete build context.
 COPY api/ ./api/
 # api.account_delete imports this module at startup even while deletion is disabled.
 COPY tools/deletion_registry.py ./tools/deletion_registry.py
+COPY tools/offsite_deletion_registry.py ./tools/offsite_deletion_registry.py
 COPY *.py ./
 # Dedicated unprivileged application identity.
 RUN groupadd --gid 10001 yesterbox \

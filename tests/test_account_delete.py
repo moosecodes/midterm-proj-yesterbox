@@ -3,6 +3,7 @@
 No Gmail APIs, network calls, or production databases are touched.
 """
 import sqlite3
+import io
 
 import pytest
 from cryptography.fernet import Fernet
@@ -16,7 +17,8 @@ from api import (
 )
 from api.jobs import create_job, claim_next, finish_job, get_owned_job
 from api.tenant import install_tenant_api
-from tools.deletion_registry import deleted_ids
+from tools.deletion_registry import deleted_ids, _connect_for_write
+from tools import offsite_deletion_registry as offsite
 
 
 @pytest.fixture
@@ -31,6 +33,29 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(name, str(tmp_path / file))
     monkeypatch.setenv('YESTERBOX_TOKEN_ENCRYPTION_KEY', Fernet.generate_key().decode())
     monkeypatch.setenv('YESTERBOX_DELETION_REGISTRY_DB', str(tmp_path / 'separate-registry' / 'registry.sqlite3'))
+    monkeypatch.setenv(offsite.BUCKET_ENV, 'isolated-test-registry')
+    monkeypatch.setenv(offsite.ENDPOINT_ENV, 'https://nyc3.digitaloceanspaces.com')
+
+    # Production requires an existing independent registry before deletion.
+    # Use a private, empty test registry; never contact production storage.
+    with _connect_for_write():
+        pass
+
+    class FakeRemote:
+        def __init__(self):
+            self.objects = {}
+        def put_object(self, *, Bucket, Key, Body, **kw):
+            if Key in self.objects:
+                raise AssertionError('Append-only objects must never overwrite')
+            self.objects[Key] = Body
+        def get_object(self, *, Bucket, Key):
+            return {'Body': io.BytesIO(self.objects[Key])}
+        def list_objects_v2(self, *, Bucket, Prefix, **kw):
+            return {'Contents': [{'Key': k} for k in self.objects if k.startswith(Prefix)],
+                    'IsTruncated': False}
+
+    remote = FakeRemote()
+    monkeypatch.setattr(offsite, '_client', lambda: remote)
     alice = account_store.get_or_create_user('alice-example-sub')
     bob = account_store.get_or_create_user('bob-example-sub')
     account_store.store_credentials(alice, '{"refresh_token":"ALICE_TEST_ONLY"}')
@@ -246,3 +271,37 @@ def test_unavailable_independent_registry_fails_closed(env, monkeypatch):
     assert not account_store.account_is_usable(alice)
     with account_store._db() as con:
         assert con.execute('SELECT deletion_state FROM users WHERE id=?', (alice,)).fetchone()[0] == 'deleting'
+
+
+def test_offsite_outage_disables_account_but_does_not_erase_user_data(env, monkeypatch):
+    client, alice, bob, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    def offline():
+        raise OSError('synthetic remote outage')
+    monkeypatch.setattr(offsite, '_client', offline)
+    csrf = _login(client)
+    result = _delete(client, csrf)
+    assert result.status_code == 503
+    assert 'synthetic' not in result.text
+    with account_store._db() as db:
+        assert db.execute('SELECT deletion_state FROM users WHERE id=?',
+                          (alice,)).fetchone()[0] == 'deleting'
+    # Records remain for operator recovery: no irreversible sweep ran.
+    with usage._db() as db:
+        assert db.execute('SELECT COUNT(*) FROM openai_usage WHERE owner_id=?',
+                          (alice,)).fetchone()[0] == 1
+    assert account_store.load_credentials(bob) is not None
+
+
+def test_offsite_confirmation_occurs_before_owned_row_cleanup(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    def unconfirmed(*a, **kw):
+        raise offsite.OffsiteRegistryError('synthetic remote readback mismatch')
+    monkeypatch.setattr(account_delete, 'publish_deleted_id', unconfirmed)
+    csrf = _login(client)
+    assert _delete(client, csrf).status_code == 503
+    with usage._db() as db:
+        assert db.execute('SELECT COUNT(*) FROM openai_usage WHERE owner_id=?',
+                          (alice,)).fetchone()[0] == 1
+    assert not account_store.account_is_usable(alice)
