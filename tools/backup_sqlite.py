@@ -230,16 +230,27 @@ def _assert_deletion_safe(db_dir, manifest, registry_path):
                         raise ValueError('Restore would resurrect deleted account data')
 
 
-def stage_restore(snapshot, dest, *, deletion_registry, verify_offsite=False):
+def stage_restore(snapshot, dest, *, deletion_registry, verify_offsite=False, offline_checkpoint_dir=None):
     # Restore always stages into a new directory; never overwrites production files.
-    # Operators must set verify_offsite=True for production recovery; this
-    # reconciles the authoritative remote records before the local checks.
-    if verify_offsite or os.environ.get('YESTERBOX_ENV') == 'production':
+    # Production staging requires an independently held signed checkpoint.
+    # Never infer 'no deletions' from an empty remote bucket after server loss.
+    production = os.environ.get('YESTERBOX_ENV') == 'production'
+    if production and offline_checkpoint_dir is None:
+        raise ValueError('Production restore requires independently held signed deletion checkpoints')
+    if verify_offsite or production or offline_checkpoint_dir is not None:
         if __package__:
             from tools.offsite_deletion_registry import reconcile_local_registry
         else:
             from offsite_deletion_registry import reconcile_local_registry
+        # Populate the local registry first. If remote history later changes,
+        # the local records still protect staging from resurrecting deleted IDs.
         reconcile_local_registry(registry=deletion_registry)
+        if offline_checkpoint_dir is not None:
+            if __package__:
+                from tools.offline_deletion_checkpoint import verify_remote
+            else:
+                from offline_deletion_checkpoint import verify_remote
+            verify_remote(offline_checkpoint_dir)
     manifest = verify_backup(snapshot)
     _assert_deletion_safe(Path(snapshot), manifest, deletion_registry)
     dest = Path(dest)
@@ -284,6 +295,7 @@ def main(argv=None):
     restore.add_argument('--dest', required=True, type=Path)
     restore.add_argument('--deletion-registry', required=True, type=Path, help='Independent persistent registry, NOT from the old backup')
     restore.add_argument('--verify-offsite', action='store_true', help='Require complete live Spaces registry reconciliation before staging')
+    restore.add_argument('--offline-checkpoint-dir', type=Path, help='Operator-held signed checkpoints and public key; mandatory for production staging')
     seed = sub.add_parser('seed-deletion-registry', help='Initialize registry from TRUSTED current live accounts DB')
     seed.add_argument('--current-accounts-db', type=Path, required=True)
     seed.add_argument('--deletion-registry', type=Path, required=True)
@@ -296,7 +308,7 @@ def main(argv=None):
             manifest = verify_backup(args.snapshot)
             print(f"Verified {len(manifest['databases'])} SQLite databases")
         elif args.command == 'restore-staging':
-            path = stage_restore(args.snapshot, args.dest, deletion_registry=args.deletion_registry, verify_offsite=args.verify_offsite)
+            path = stage_restore(args.snapshot, args.dest, deletion_registry=args.deletion_registry, verify_offsite=args.verify_offsite, offline_checkpoint_dir=args.offline_checkpoint_dir)
             print(f'Staged restore verified: {path}')
         else:
             count = seed_from_current_accounts(args.current_accounts_db, registry=args.deletion_registry)
