@@ -27,7 +27,11 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     restart: unless-stopped
-    env_file: ../.env.production.local
+    # Only the API can access the off-site deletion authority credentials.
+    # Store this file outside the Git checkout; the worker must not receive it.
+    env_file:
+      - ../.env.production.local
+      - ${YESTERBOX_OFFSITE_DELETION_ENV_FILE:?Set absolute path to API-only registry credentials file}
     environment: &common-env
       YESTERBOX_ENV: production
       YESTERBOX_MULTIUSER: '1'
@@ -44,6 +48,14 @@ services:
       YESTERBOX_SECURITY_DB: /app/.yesterbox_cache/security.sqlite3
     volumes:
       - yesterbox-data:/app/.yesterbox_cache
+      # An independent host directory, NOT inside yesterbox-data or backup tarballs.
+      # Pre-create with mode 0700 and owner UID/GID 10001:10001.
+      - type: bind
+        source: ${YESTERBOX_DELETION_REGISTRY_HOST_DIR:?Set absolute path to private registry directory}
+        target: /app/.deletion-registry
+        bind:
+          # Missing host path is a deployment error; never auto-create as root.
+          create_host_path: false
       - ${YESTERBOX_WEB_CREDENTIALS_FILE:?Set YESTERBOX_WEB_CREDENTIALS_FILE}:/app/credentials-web.json:ro
     expose: ['8000']
     # Only Caddy's fixed IP on the private frontend network is trusted for X-Forwarded-*.

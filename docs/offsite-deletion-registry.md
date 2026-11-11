@@ -18,7 +18,66 @@ Gmail-write fencing, and legacy data policies have been tested end-to-end.
 - Before restoring an old snapshot, independently recover/reconcile all
   remote deletions, then stage the restore with off-site verification enabled.
 
-## Required configuration (not installed by this patch)
+## API-only production wiring (still not approved for activation)
+
+`deploy/compose.production.yaml` mounts a dedicated host directory **only into
+`api`** at `/app/.deletion-registry` and reads a root-controlled, API-only
+credentials file. The worker does not receive these credentials or the mount.
+
+### Before changing the live Compose checkout
+
+The backup timer also invokes production Compose commands. **Do not** update
+`/opt/yesterbox/app` until the two non-secret Compose variables below and
+both host paths have been prepared. Otherwise even `docker compose stop` from
+the backup service can fail during interpolation. Do not merge or deploy the
+account-deletion implementation during this preparation phase.
+
+On the production host, after independently checking `/opt/yesterbox` and the
+existing secret-file directory, prepare the paths (this does not alter the
+running containers):
+
+```sh
+sudo install -d -m 755 -o root -g root /opt/yesterbox/protected
+sudo install -d -m 700 -o 10001 -g 10001 /opt/yesterbox/protected/deletion-registry
+if ! sudo test -e /opt/yesterbox/secrets/deletion-registry.env; then
+  sudo install -m 600 -o root -g root /dev/null /opt/yesterbox/secrets/deletion-registry.env
+fi
+sudo nano /opt/yesterbox/secrets/deletion-registry.env
+sudo chmod 600 /opt/yesterbox/secrets/deletion-registry.env
+```
+
+Enter the following into the **secret** file, substituting the actual
+private bucket name and the dedicated **bucket-scoped** access key. Never
+paste these values in chat or add them to Git. Do not use the ordinary backup
+uploader key or the temporary full-access lifecycle key.
+
+```dotenv
+AWS_ACCESS_KEY_ID=<DEDICATED_REGISTRY_ACCESS_KEY_ID>
+AWS_SECRET_ACCESS_KEY=<DEDICATED_REGISTRY_SECRET_KEY>
+YESTERBOX_DELETION_REGISTRY_DB=/app/.deletion-registry/registry.sqlite3
+YESTERBOX_OFFSITE_DELETION_BUCKET=<ACTUAL_PRIVATE_REGISTRY_BUCKET_NAME>
+YESTERBOX_OFFSITE_DELETION_ENDPOINT=https://nyc3.digitaloceanspaces.com
+YESTERBOX_OFFSITE_DELETION_REGION=nyc3
+```
+
+Ensure the secret file remains root-owned and mode `0600` after editing.
+In the existing `/opt/yesterbox/app/.env.production.local`, add these
+**non-secret** interpolation variables (without changing other settings):
+
+```dotenv
+YESTERBOX_OFFSITE_DELETION_ENV_FILE=/opt/yesterbox/secrets/deletion-registry.env
+YESTERBOX_DELETION_REGISTRY_HOST_DIR=/opt/yesterbox/protected/deletion-registry
+```
+
+Keep `YESTERBOX_ENABLE_ACCOUNT_DELETION=0` (or unset). Do not place registry
+credentials directly into `.env.production.local`: that file is also passed
+to the worker. Use `docker compose ... config --quiet` for validation; an
+unredacted `config` or `docker inspect` can expose secrets, so never share it.
+
+The local registry database must be initialized **using the trusted CURRENT
+live accounts database**, with mode `0600`, before any deletion request is
+permitted. Initialization and off-site reconciliation must be done in a
+controlled staging/test procedure, not by blindly restoring an old registry.
 
 Configure the **API process only** with:
 
@@ -31,11 +90,12 @@ Configure the **API process only** with:
   secrets in Git or bundle them in a database backup. If using a credentials
   file, mount it read-only with permissions readable only by the API user.
 
-**The current production Compose file does not yet mount this directory or
-supply these settings.** Do not turn on account deletion until the deployment
-configuration and owner permissions (0700 directory, 0600 SQLite file) are
-reviewed. Keep the local registry outside the regular database volume, outside
-`production/` backup snapshots, and retained across API container recreation.
+**The Compose declarations alone do not initialize the directory or verify
+network access.** Do not turn on account deletion until the deployment
+configuration, owner permissions (0700 directory, 0600 SQLite file), and
+live/restore paths are reviewed and tested. Keep the local registry outside
+the regular database volume, outside `production/` backup snapshots, and
+retained across API container recreation.
 
 The active 30-day Spaces expiration rule on `production/` must not include
 `deletion-registry/v1/`. Prefer a separately administered private bucket
