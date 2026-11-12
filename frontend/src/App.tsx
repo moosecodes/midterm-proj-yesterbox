@@ -46,7 +46,7 @@ function App() {
 
   useEffect(() => { if (session) void load() }, [session, load])
 
-  const activeJob = useMemo(() => jobs.find(j => j.status === 'queued' || j.status === 'running' || j.status === 'retry_wait'), [jobs])
+  const activeJob = useMemo(() => jobs.find(j => j.status === 'queued' || j.status === 'running'), [jobs])
   useEffect(() => {
     if (!session || !activeJob) return
     const interval = window.setInterval(() => { void load(true) }, 5000)

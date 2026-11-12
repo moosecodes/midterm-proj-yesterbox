@@ -1,4 +1,4 @@
-"""Encrypted per-user Google credential store (not yet wired into HTTP routes).
+"""Encrypted per-user Google credential store and account-deletion state.
 
 This module does not authenticate a browser request. Callers MUST obtain user_id
 from a server-verified session, never from client-provided identity headers.

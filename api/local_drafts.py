@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from cryptography.fernet import InvalidToken
-from api.account_store import _cipher, CredentialStoreError
+from api.account_store import _cipher
 from api.draft_ledger import DEFAULT_PATH as LEDGER_PATH
 
 TTL_SECONDS = 30 * 24 * 60 * 60

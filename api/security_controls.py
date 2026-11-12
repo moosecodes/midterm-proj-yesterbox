@@ -1,6 +1,6 @@
 """Local SQLite-backed request throttling and security metadata audit.
 
-Install via install_security_controls(app) AFTER adding existing routers/middleware.
+Install once via install_security_controls(app); rules match fixed route paths.
 No URLs, headers, message content, cookies, codes or tokens are persisted.
 """
 from __future__ import annotations

@@ -1,9 +1,10 @@
-"""Local-development Google OAuth web login.
+"""Google OAuth web login for the multi-user API.
 
 Identity comes ONLY from a Google-verified ID token, never a request parameter.
-This adds a separate web login and does not yet change the legacy API-key routes.
+Legacy API-key routes are disabled whenever this module is installed.
 The signed cookie contains only opaque session and OAuth state references.
 """
+import json
 import os
 import secrets
 from pathlib import Path
@@ -123,7 +124,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     if not credentials.refresh_token and previous_json:
         from google.oauth2.credentials import Credentials
         try:
-            previous = Credentials.from_authorized_user_info(__import__('json').loads(previous_json))
+            previous = Credentials.from_authorized_user_info(json.loads(previous_json))
             credentials.refresh_token = previous.refresh_token
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(409, "Stored Google connection is invalid; reconnect Google") from exc
@@ -188,7 +189,6 @@ def require_csrf(request: Request):
     if not session_store.resolve(sid):
         raise HTTPException(401, "Not authenticated")
     origin = request.headers.get("origin")
-    iorigin = request.headers.get("origin")
 
     if origin:
         allowed_origins = {str(request.base_url).rstrip("/")}
@@ -217,8 +217,8 @@ def logout(request: Request):
 def install_web_auth(app):
     """Install once, while constructing the FastAPI application.
 
-    For production: use HTTPS, secure cookies and a revocable server-side
-    session store; do not use this development cookie session in production.
+    The signed cookie carries only opaque handles; the revocable session
+    record lives in api.session_store. Production requires HTTPS and secure cookies.
     """
     from starlette.middleware.sessions import SessionMiddleware
     secret = os.getenv("YESTERBOX_SESSION_SECRET")

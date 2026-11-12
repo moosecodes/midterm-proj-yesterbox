@@ -4,8 +4,6 @@ Never calls Gmail messages.send or drafts.send. Does not import the CLI global s
 """
 import base64
 from contextlib import contextmanager
-from contextlib import contextmanager
-import os
 import re
 import threading
 import time
@@ -393,18 +391,6 @@ def edit_working_draft(message_id: str, payload: LocalEditRequest,
 
 def _reply_subject(subject):
     return subject if subject.lower().startswith("re:") else "Re: " + (subject or "(No subject)")
-
-
-@contextmanager
-def _gmail_write_allowed(user_id):
-    """Fail safely if account deletion wins the cross-process write fence."""
-    try:
-        with account_store.gmail_write_fence(user_id):
-            yield
-    except account_store.AccountDeletionInProgress as exc:
-        raise HTTPException(409, "Account deletion in progress; no Gmail draft was written") from exc
-    except account_store.GmailWriteFenceUnavailable as exc:
-        raise HTTPException(503, "Unable to verify account write safety; no Gmail draft was written") from exc
 
 
 @contextmanager

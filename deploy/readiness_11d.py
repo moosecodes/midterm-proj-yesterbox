@@ -6,7 +6,6 @@ Returns exit code 1 for blocking risks. Intended to supplement human review.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import stat
@@ -57,8 +56,8 @@ def check_config(values: dict[str, str], *, credential_file_exists=None) -> list
     if parsed.scheme != 'https' or parsed.netloc != domain or parsed.path != '/auth/callback' or parsed.query or parsed.fragment:
         problems.append('Google redirect URI must equal https://<domain>/auth/callback')
 
-    if len(values.get('YESTERBOX_SESSION_SECRET', '')) < 32:
-        problems.append('Session secret must be at least 32 characters')
+    if len(values.get('YESTERBOX_SESSION_SECRET', '')) < 48:
+        problems.append('Session secret must be at least 48 characters (matches api.preflight)')
     if len(values.get('YESTERBOX_AUDIT_SALT', '')) < 32:
         problems.append('Audit salt should be a stable, private value of at least 32 characters')
     key = values.get('YESTERBOX_TOKEN_ENCRYPTION_KEY', '')
@@ -67,7 +66,7 @@ def check_config(values: dict[str, str], *, credential_file_exists=None) -> list
         decoded = urlsafe_b64decode(key.encode('ascii'))
         if len(decoded) != 32 or len(key) != 44:
             raise ValueError('not a Fernet key')
-    except (ValueError, UnicodeError, TypeError) as exc:
+    except (ValueError, UnicodeError, TypeError):
         # This check intentionally tests key shape, not cryptographic origin.
         problems.append('Token encryption key is not a valid Fernet-format key')
 

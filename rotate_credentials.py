@@ -7,7 +7,6 @@ Writes fresh key to a private file OUTSIDE the repository. Prints no secrets.
 import argparse
 import os
 from pathlib import Path
-import shutil
 import sqlite3
 import stat
 import sys

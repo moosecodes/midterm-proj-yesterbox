@@ -1,4 +1,4 @@
-"""Session-authenticated, read-only tenant API. Never accepts identity from headers."""
+"""Session-authenticated account API. Never accepts identity from headers."""
 import json
 import os
 from typing import Literal

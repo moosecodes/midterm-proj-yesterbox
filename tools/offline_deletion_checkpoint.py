@@ -19,7 +19,6 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 
 SCHEMA = 1
 FILE_RE = re.compile(r'^anchor-(\d{6})\.json$')

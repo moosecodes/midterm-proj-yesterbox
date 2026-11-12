@@ -1,6 +1,7 @@
-"""Local-only SQLite job queue. No Gmail tokens or raw email bodies are stored.
+"""SQLite job queue. No Gmail tokens or raw email bodies are stored.
 
-This is a single-account development queue, not a multi-tenant authorization model.
+Jobs with an owner_id belong to one account and are only readable through the
+owner-scoped helpers; jobs without one belong to the legacy single-user mode.
 """
 import json
 import os
