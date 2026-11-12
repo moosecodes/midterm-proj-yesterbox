@@ -52,6 +52,12 @@ def _transient(exc):
 def _failure_policy(exc):
     """Return a fixed, privacy-safe failure code and whether retry is appropriate."""
     from fastapi import HTTPException
+    from api.quota import BudgetConfigurationError, BudgetExceeded
+
+    # Not retryable: the limit will not have moved by the next attempt, and
+    # retrying would only spend more of it.
+    if isinstance(exc, (BudgetExceeded, BudgetConfigurationError)):
+        return exc.code, False
 
     if isinstance(exc, HTTPException):
         if exc.status_code == 403:

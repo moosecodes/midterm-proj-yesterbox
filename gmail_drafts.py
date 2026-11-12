@@ -18,6 +18,18 @@ from gmail_fetch import fetch_emails
 from yesterbox_ai import MODEL, ask_ai, email_context
 
 
+def _budget_errors():
+    """AI spending-limit errors, which must stop a run instead of being skipped."""
+    try:
+        from api.quota import BudgetConfigurationError, BudgetExceeded
+    except ImportError:  # standalone CLI copy without the api package
+        return ()
+    return (BudgetExceeded, BudgetConfigurationError)
+
+
+_BUDGET_ERRORS = _budget_errors()
+
+
 def get_header(message, name):
     headers = message.get("payload", {}).get("headers", [])
     for header in headers:
@@ -94,6 +106,11 @@ def assess_inbox(df, mailbox_email=None):
             print(f"[{i}/{total}] [OpenAI] (subject withheld)", flush=True)
             try:
                 assessments[message_id] = assess_email(row)
+            except _BUDGET_ERRORS:
+                # A spending-limit stop is not a per-message failure: every
+                # remaining message would fail the same way. Let the caller
+                # report it once, by name, instead of "0 assessed".
+                raise
             except Exception as exc:
                 # Continue; a failed assessment is never considered approval.
                 print(f"  Assessment failed ({type(exc).__name__}); details withheld.")

@@ -7,6 +7,19 @@ import { api, ApiError, type Inbox as InboxType, type Job, type Assessment, type
 
 type View = 'overview' | 'inbox' | 'review' | 'jobs' | 'metrics'
 const time = (s: string) => { const d = new Date(s); return Number.isNaN(d.valueOf()) ? s : d.toLocaleString() }
+const FAILURE_TEXT: Record<string, string> = {
+  ai_budget_exceeded: 'Your AI spending limit was reached, so no messages were assessed. Try again after the limit resets.',
+  ai_budget_unavailable: 'AI spending limits are not configured correctly, so the assessment was not run.',
+  google_not_connected: 'Google is not connected. Sign in with Google again.',
+  google_connection_invalid: 'The stored Google connection is invalid. Sign in with Google again.',
+  google_credentials_unavailable: 'Stored Google credentials could not be read.',
+  google_authorization_expired: 'Google access has expired. Sign in with Google again.',
+  google_access_denied: 'Google denied access to this mailbox.',
+  google_disconnected: 'Cancelled because Google was disconnected.',
+  retry_exhausted: 'The assessment kept failing and retries ran out.',
+  worker_interrupted: 'The worker stopped before the assessment finished.',
+}
+const failureText = (code: string) => FAILURE_TEXT[code] ?? 'The assessment failed.'
 const badge = (p: string) => p.toLowerCase() === 'high' ? 'priority high' : p.toLowerCase() === 'medium' ? 'priority medium' : 'priority low'
 
 function App() {
@@ -158,7 +171,7 @@ function App() {
       {view === 'inbox' && <InboxView messages={inbox?.messages || []} assessments={assessments} count={inbox?.count || 0} focusId={inboxFocus}/> }
       {view === 'review' && <ReviewQueue messages={inbox?.messages || []} assessments={assessments} assessmentDate={detailJob?.updated_at || null} onInbox={id => { setInboxFocus(id); setView('inbox') }}/>}
       {view === 'metrics' && <MetricsView/>}
-      {view === 'jobs' && <div className="two-col jobs-layout"><section className="panel"><div className="panel-title"><div><h2>Recent assessment jobs</h2><p>Most recent 25 assessments</p></div><span className="record-count">{jobs.length} jobs</span></div>{jobs.length ? jobs.map(j => <button key={j.id} className={`job-row ${selectedJob?.id === j.id ? 'selected' : ''}`} onClick={() => void openJob(j)}><span className={`status-indicator ${j.status}`}/><span className="job-meta"><strong>{j.kind === 'inbox_assessments' ? 'Inbox assessment' : j.kind}</strong><small>{time(j.created_at)} · {j.attempts} attempt(s)</small></span><span className={`status-pill ${j.status}`}>{j.status}</span><ChevronRight size={16}/></button>) : <p className="empty">No jobs yet. Run an AI assessment to get started.</p>}</section><section className="panel"><div className="panel-title"><div><h2>Job details</h2><p>AI summaries and recommended actions</p></div></div>{selectedJob ? <><div className="job-summary"><span className={`status-pill ${selectedJob.status}`}>{selectedJob.status}</span><p>ID: <code>{selectedJob.id}</code></p>{selectedJob.error_code && <p>Failure: {selectedJob.error_code}</p>}</div>{selectedJob.result?.assessments?.length ? selectedJob.result.assessments.map(a => <div className="assessment-item" key={a.message_id}><div className="assessment-item-top"><span className={badge(a.priority)}>{a.priority}</span>{a.needs_reply && <span className="reply-tag">Reply recommended</span>}</div><strong>{a.summary}</strong><p>{a.recommended_action}</p>{a.deadline && <small>Deadline: {a.deadline}</small>}</div>) : <p className="empty">{selectedJob.status === 'completed' ? 'No assessment details returned.' : 'Results not available for this job.'}</p>}</> : <p className="empty">Select a job to view its results.</p>}</section></div>}
+      {view === 'jobs' && <div className="two-col jobs-layout"><section className="panel"><div className="panel-title"><div><h2>Recent assessment jobs</h2><p>Most recent 25 assessments</p></div><span className="record-count">{jobs.length} jobs</span></div>{jobs.length ? jobs.map(j => <button key={j.id} className={`job-row ${selectedJob?.id === j.id ? 'selected' : ''}`} onClick={() => void openJob(j)}><span className={`status-indicator ${j.status}`}/><span className="job-meta"><strong>{j.kind === 'inbox_assessments' ? 'Inbox assessment' : j.kind}</strong><small>{time(j.created_at)} · {j.attempts} attempt(s)</small></span><span className={`status-pill ${j.status}`}>{j.status}</span><ChevronRight size={16}/></button>) : <p className="empty">No jobs yet. Run an AI assessment to get started.</p>}</section><section className="panel"><div className="panel-title"><div><h2>Job details</h2><p>AI summaries and recommended actions</p></div></div>{selectedJob ? <><div className="job-summary"><span className={`status-pill ${selectedJob.status}`}>{selectedJob.status}</span><p>ID: <code>{selectedJob.id}</code></p>{selectedJob.error_code && <p>Failure: {failureText(selectedJob.error_code)} <code>{selectedJob.error_code}</code></p>}</div>{selectedJob.result?.assessments?.length ? selectedJob.result.assessments.map(a => <div className="assessment-item" key={a.message_id}><div className="assessment-item-top"><span className={badge(a.priority)}>{a.priority}</span>{a.needs_reply && <span className="reply-tag">Reply recommended</span>}</div><strong>{a.summary}</strong><p>{a.recommended_action}</p>{a.deadline && <small>Deadline: {a.deadline}</small>}</div>) : <p className="empty">{selectedJob.status === 'completed' ? 'No assessment details returned.' : 'Results not available for this job.'}</p>}</> : <p className="empty">Select a job to view its results.</p>}</section></div>}
       <footer>Yesterbox AI <span>·</span> Drafts require your approval <span>·</span> No automatic sending</footer></div>
     </main>
   </div>
