@@ -72,11 +72,12 @@ def ask_date_review_json(system_prompt, user_text):
     Kept separate from ask_ai(), which also serves plain-text replies.
     """
     from yesterbox_ai import MODEL, client
+    from yesterbox_model import request_options
 
     response = client.chat.completions.create(
         model=MODEL,
-        temperature=0,
         response_format={"type": "json_object"},
+        **request_options(MODEL),
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_text},

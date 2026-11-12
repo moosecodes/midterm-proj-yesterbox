@@ -5,6 +5,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from openai import APIConnectionError, APIStatusError, OpenAI, RateLimitError
 from gmail_fetch import fetch_emails
+from yesterbox_model import configured_model
 
 load_dotenv(Path(__file__).with_name(".env"))
 
@@ -13,7 +14,8 @@ if not os.getenv("OPENAI_API_KEY"):
 
 # A bounded timeout and SDK retries apply to both the AI assessor and draft generator.
 client = OpenAI(timeout=45.0, max_retries=2)
-MODEL = "gpt-4o-mini"
+# Change the model with YESTERBOX_MODEL (see yesterbox_model.py).
+MODEL = configured_model()
 
 # Original Yesterbox classification categories
 CATEGORIES = [

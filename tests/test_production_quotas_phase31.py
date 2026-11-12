@@ -37,8 +37,8 @@ def _prod_env():
                YESTERBOX_GOOGLE_REDIRECT_URI='https://app.example.org/auth/callback',
                YESTERBOX_SESSION_SECRET='x'*64, YESTERBOX_TOKEN_ENCRYPTION_KEY=Fernet.generate_key().decode(),
                YESTERBOX_AI_QUOTAS_REQUIRED='1', YESTERBOX_AI_DAILY_USD='0.25', YESTERBOX_AI_MONTHLY_USD='5',
-               YESTERBOX_PRICED_MODEL='gpt-4o-mini', YESTERBOX_PRICE_INPUT_PER_1M_USD='0.15',
-               YESTERBOX_PRICE_OUTPUT_PER_1M_USD='0.60')
+               YESTERBOX_MODEL='gpt-6-luna', YESTERBOX_PRICED_MODEL='gpt-6-luna', YESTERBOX_PRICE_INPUT_PER_1M_USD='0.10',
+               YESTERBOX_PRICE_OUTPUT_PER_1M_USD='0.50')
     return env
 
 

@@ -46,8 +46,13 @@ def check_production_config(env=None):
             and rates.get('YESTERBOX_AI_MONTHLY_USD') is not None
             and rates['YESTERBOX_AI_DAILY_USD'] > rates['YESTERBOX_AI_MONTHLY_USD']):
         issues.append('Daily AI budget cannot exceed monthly budget')
-    if env.get('YESTERBOX_PRICED_MODEL') != 'gpt-4o-mini':
-        issues.append('YESTERBOX_PRICED_MODEL must match the supported gpt-4o-mini assessor model')
+    # The prices above are entered for one model. Refuse to start if the model
+    # in use is not the model those prices describe.
+    from yesterbox_model import configured_model
+    model = configured_model(env)
+    if env.get('YESTERBOX_PRICED_MODEL') != model:
+        issues.append(f'YESTERBOX_PRICED_MODEL must equal the configured model ({model}); '
+                      'update it together with both price settings')
     for field in ('YESTERBOX_JOBS_DB', 'YESTERBOX_ACCOUNTS_DB',
                   'YESTERBOX_USAGE_DB', 'YESTERBOX_DRAFT_LEDGER_DB',
                   'YESTERBOX_SESSIONS_DB', 'YESTERBOX_OAUTH_STATE_DB',

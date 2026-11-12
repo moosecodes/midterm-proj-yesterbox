@@ -12,7 +12,19 @@ import os
 import sqlite3
 import sys
 
-SUPPORTED_MODELS = {'gpt-4o-mini', 'gpt-4o-mini-2024-07-18'}
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from yesterbox_model import configured_model, matches_model  # noqa: E402
+
+
+def priced_model():
+    """The model the configured prices describe (shell overrides .env)."""
+    try:
+        from dotenv import dotenv_values
+        file_values = dotenv_values('.env')
+    except ImportError:
+        file_values = {}
+    merged = {**file_values, **os.environ}
+    return (merged.get('YESTERBOX_PRICED_MODEL') or '').strip() or configured_model(merged)
 
 
 def positive_decimal(raw, label):
@@ -39,7 +51,8 @@ def rates():
     return pin, pout
 
 
-def prepare_rows(db, pin, pout):
+def prepare_rows(db, pin, pout, model_name=None):
+    model_name = model_name or priced_model()
     cols = {r[1] for r in db.execute('PRAGMA table_info(openai_usage)')}
     needed = {'id','owner_id','model','recorded_at','prompt_tokens','completion_tokens','estimated_usd'}
     if not needed.issubset(cols):
@@ -48,8 +61,9 @@ def prepare_rows(db, pin, pout):
                          FROM openai_usage WHERE estimated_usd IS NULL''').fetchall()
     updates = []
     for id_, model, input_tokens, output_tokens in rows:
-        if model not in SUPPORTED_MODELS:
-            raise ValueError(f'Unknown model in unpriced usage; refusing migration: {model!r}')
+        if not matches_model(model_name, str(model)):
+            # The configured prices are for one model only; never apply them to another.
+            raise ValueError(f'Unpriced usage is for {model!r}, but prices are configured for {model_name!r}; refusing migration')
         if not isinstance(input_tokens, int) or isinstance(input_tokens, bool) or input_tokens < 0 or not isinstance(output_tokens, int) or output_tokens < 0:
             raise ValueError('Invalid token totals found; refusing migration')
         amount = (Decimal(input_tokens) * pin + Decimal(output_tokens) * pout) / Decimal(1_000_000)

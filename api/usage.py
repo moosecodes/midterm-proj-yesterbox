@@ -8,7 +8,6 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import os
-import re
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
@@ -68,14 +67,8 @@ def _matches_priced_model(configured, reported):
     Do not use loose startswith matching: a different model family may have
     a different rate even when its name starts with the same text.
     """
-    if not configured or not reported:
-        return False
-    if configured == reported:
-        return True
-    # Only this known alias has a validated versioned provider naming pattern.
-    if configured == 'gpt-4o-mini':
-        return re.fullmatch(r'gpt-4o-mini-\d{4}-\d{2}-\d{2}', reported) is not None
-    return False
+    from yesterbox_model import matches_model
+    return matches_model(configured, reported)
 
 
 def record_response(response):

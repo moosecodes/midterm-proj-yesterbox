@@ -20,7 +20,9 @@ import json
 import os
 from pathlib import Path
 
-MODEL = "gpt-4o-mini"
+from yesterbox_model import configured_model, request_options
+
+MODEL = configured_model()
 DIMENSIONS = ("Relevance", "Clarity", "Actionability", "Factual Accuracy")
 REQUIRED_KEYS = frozenset((*DIMENSIONS, "Strengths", "Improvements", "Overall_Justification"))
 
@@ -140,8 +142,8 @@ def evaluate_reply(subject, original_email, proposed_reply, *, sender="", recipi
     )
     response = client.chat.completions.create(
         model=MODEL,
-        temperature=0,
         response_format={"type": "json_object"},
+        **request_options(MODEL),
         messages=[
             {"role": "system", "content": JUDGE_PROMPT},
             {"role": "user", "content": user_prompt},
