@@ -38,6 +38,11 @@ class SaveRequest(BaseModel):
     revision: int | None = Field(default=None, ge=1)
 
 
+class ResolveRequest(BaseModel):
+    thread_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    checked_gmail: bool = False
+
+
 class LocalEditRequest(BaseModel):
     body: str = Field(max_length=8000)
     expected_revision: int = Field(ge=1)
@@ -63,16 +68,35 @@ def _gmail(service, operation):
         raise HTTPException(502, "Gmail request failed") from exc
 
 
+class _DraftRejected(Exception):
+    """Gmail answered with a definite refusal: nothing was written."""
+
+
+# Statuses where Gmail has told us it did not perform the write. Timeouts,
+# 5xx and anything unrecognised stay "uncertain": the draft may exist.
+_DEFINITE_REJECTIONS = frozenset({400, 401, 403, 404, 413, 429})
+
+
+def _definitely_rejected(exc) -> bool:
+    try:
+        return int(exc.resp.status) in _DEFINITE_REJECTIONS
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def _create_draft_without_retry(operation):
     """Make exactly one Gmail drafts.create attempt.
 
     Gmail may persist the draft even when the response is lost. Automatically
     retrying a non-idempotent create can therefore produce two drafts.
-    Callers must keep the ledger reservation when the outcome is uncertain.
+    Callers must keep the ledger reservation when the outcome is uncertain,
+    and release it only for _DraftRejected.
     """
     try:
         return operation.execute(num_retries=0)
     except HttpError as exc:
+        if _definitely_rejected(exc):
+            raise _DraftRejected() from exc
         # Do not leak provider responses, and do not reinterpret 404/410 as
         # message-not-found after a write that might have succeeded.
         raise HTTPException(502, "Gmail draft creation outcome uncertain") from exc
@@ -449,6 +473,11 @@ def save_draft(payload: SaveRequest, request: Request, user_id: str = Depends(cu
             if not draft_id:
                 raise HTTPException(502, "Gmail did not confirm draft creation; check Gmail Drafts")
             draft_ledger.mark_saved(user_id, context["thread_id"], operation, draft_id)
+        except _DraftRejected as exc:
+            # Gmail refused the request outright, so no draft exists and the
+            # conversation must not stay locked.
+            draft_ledger.release(user_id, context["thread_id"], operation)
+            raise HTTPException(502, "Gmail rejected the draft, so nothing was saved. You can try again.") from exc
         except Exception as exc:
             # Gmail may have saved the draft even if the response was interrupted.
             # Preserve reservation instead of risking a duplicate on retry.
@@ -554,6 +583,17 @@ def update_saved_draft(payload: SaveRequest, request: Request,
             if updated.get('id') != draft_id:
                 raise RuntimeError('Gmail did not confirm the recorded draft ID')
             draft_ledger.mark_saved(user_id, context['thread_id'], operation, draft_id)
+        except HttpError as exc:
+            if _definitely_rejected(exc):
+                # The existing Gmail draft was not touched: restore its record.
+                draft_ledger.mark_saved(user_id, context['thread_id'], operation, draft_id)
+                raise HTTPException(
+                    502, "Gmail rejected the update; the existing Gmail draft is unchanged."
+                ) from exc
+            draft_ledger.mark_uncertain(user_id, context['thread_id'], operation)
+            raise HTTPException(
+                502, "Gmail draft update outcome uncertain; inspect Gmail Drafts"
+            ) from exc
         except Exception as exc:
             draft_ledger.mark_uncertain(user_id, context['thread_id'], operation)
             raise HTTPException(
@@ -605,31 +645,8 @@ def reconcile_draft(thread_id: str, user_id: str = Depends(current_user)):
         raise HTTPException(404, "No approval record for this conversation")
 
     service = user_gmail_service(user_id)
-    matches = []
-    seen_ids = set()
-    seen_tokens = set()
-    token = None
-    # Never claim absence based on an incomplete listing; deliberately bound
-    # the scan so it cannot run forever on a malformed/paginated API response.
-    for _ in range(100):
-        params = {"userId": "me", "maxResults": 100}
-        if token:
-            params["pageToken"] = token
-        page = _gmail(service, service.users().drafts().list(**params))
-        for item in page.get("drafts", []):
-            message = item.get("message") or {}
-            draft_id = item.get("id")
-            if message.get("threadId") == thread_id and isinstance(draft_id, str) and draft_id not in seen_ids:
-                seen_ids.add(draft_id)
-                matches.append(draft_id)
-        token = page.get("nextPageToken")
-        if not token:
-            break
-        if not isinstance(token, str) or token in seen_tokens:
-            raise HTTPException(503, "Unable to complete Gmail draft inspection")
-        seen_tokens.add(token)
-    else:
-        raise HTTPException(503, "Unable to complete Gmail draft inspection")
+    # Never claim absence based on an incomplete listing.
+    matches = _draft_ids_in_thread(service, thread_id)
 
     return {
         "thread_id": thread_id,
@@ -641,6 +658,65 @@ def reconcile_draft(thread_id: str, user_id: str = Depends(current_user)):
         "manual_review_required": True,
         "approval_lock_preserved": True,
     }
+
+
+def _draft_ids_in_thread(service, thread_id):
+    """Complete, bounded scan of Gmail drafts in one conversation."""
+    found, seen_tokens, token = [], set(), None
+    for _ in range(100):
+        params = {"userId": "me", "maxResults": 100}
+        if token:
+            params["pageToken"] = token
+        page = _gmail(service, service.users().drafts().list(**params))
+        for item in page.get("drafts", []):
+            draft_id = item.get("id")
+            if ((item.get("message") or {}).get("threadId") == thread_id
+                    and isinstance(draft_id, str) and draft_id not in found):
+                found.append(draft_id)
+        token = page.get("nextPageToken")
+        if not token:
+            return found
+        if not isinstance(token, str) or token in seen_tokens:
+            break
+        seen_tokens.add(token)
+    # Never act on an incomplete listing.
+    raise HTTPException(503, "Unable to complete Gmail draft inspection")
+
+
+@router.post("/drafts/resolve")
+def resolve_blocked_draft(payload: ResolveRequest, request: Request,
+                          user_id: str = Depends(current_user)):
+    """Unlock a conversation whose last Gmail draft write had an unknown outcome.
+
+    Reads Gmail, never writes to it. With exactly one draft in the
+    conversation that draft becomes the recorded one (later saves update it);
+    with none the blocked record is removed so a new draft can be saved; with
+    several the owner must tidy Gmail first.
+    """
+    require_csrf(request)
+    if payload.checked_gmail is not True:
+        raise HTTPException(400, "Confirm that you have checked Gmail Drafts")
+    approvals = draft_ledger.approvals_in_thread(user_id, payload.thread_id)
+    if not approvals:
+        raise HTTPException(404, "No approval record for this conversation")
+    if all(entry["status"] == "saved" for entry in approvals):
+        raise HTTPException(409, "This conversation is not blocked")
+    service = user_gmail_service(user_id)
+    key = (user_id, payload.thread_id)
+    with _locks_guard:
+        lock = _locks.setdefault(key, threading.Lock())
+    with lock, _gmail_write_allowed(user_id):
+        found = _draft_ids_in_thread(service, payload.thread_id)
+        if len(found) > 1:
+            raise HTTPException(
+                409, "More than one Gmail draft exists in this conversation. "
+                     "Delete the extras in Gmail, then check again.")
+        outcome = draft_ledger.resolve_blocked(
+            user_id, payload.thread_id, found[0] if found else None)
+        if outcome is None:
+            raise HTTPException(409, "A Gmail draft write is still in progress; try again in a few minutes")
+    return {"thread_id": payload.thread_id, "resolution": outcome,
+            "draft_id": found[0] if found else None, "sent": False}
 
 
 def install_draft_review(app):

@@ -46,6 +46,8 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   const [draftsLoading, setDraftsLoading] = useState(false)
   const [draftsError, setDraftsError] = useState<string | null>(null)
   const [draftsPartial, setDraftsPartial] = useState(false)
+  const [resolving, setResolving] = useState(false)
+  const [resolveNote, setResolveNote] = useState<string | null>(null)
   async function refreshDrafts() {
     setDraftsLoading(true); setDraftsError(null)
     try {
@@ -72,7 +74,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
     setSavingLocal(false)
     setLoading(true); setDetail(null); setError(null); setLocalError(null)
     setReply(''); setRevision(null); lastStoredTextRef.current = ''
-    setDraftTo(''); setDraftSubject(''); setSaved(false); setStaleConversation(false)
+    setDraftTo(''); setDraftSubject(''); setSaved(false); setStaleConversation(false); setResolveNote(null)
     api.message(selectedId).then(value => { if (alive) setDetail(value) }).catch(err => {
       if (alive) setError(err instanceof Error ? err.message : 'Unable to load email')
     }).finally(() => { if (alive) setLoading(false) })
@@ -167,6 +169,21 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
       setSaving(false)
     }
   }
+  async function resolveBlocked() {
+    if (!approval || approval.status === 'saved' || resolving || saving) return
+    const messageId = approval.message_id
+    if (!window.confirm('Have you checked Gmail Drafts for this conversation? Yesterbox will look again and unlock saving. This reads Gmail only; nothing is written or sent.')) return
+    setResolving(true); setError(null); setResolveNote(null)
+    try {
+      const result = await api.resolveDraft(approval.thread_id)
+      await refreshDrafts()
+      if (draftSafetyRef.current.isSelected(messageId)) setResolveNote(result.resolution === 'adopted'
+        ? 'Found one Gmail draft in this conversation. It is now the recorded draft; saving will update it.'
+        : 'No Gmail draft exists in this conversation. You can save this reply as a new draft.')
+    } catch (err) {
+      if (draftSafetyRef.current.isSelected(messageId)) setError(err instanceof Error ? err.message : 'Unable to re-check Gmail')
+    } finally { setResolving(false) }
+  }
   return <div className="review-workspace">
     <section className="panel review-overview">
       <div className="panel-title"><div><h2>AI triage</h2><p>{assessmentDate ? `Latest completed run: ${new Date(assessmentDate).toLocaleString()}` : 'No completed assessment yet'}</p></div><ShieldCheck size={19}/></div>
@@ -222,7 +239,8 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
             <h4>AI reply draft</h4>
             <p>Generate a suggestion, review and edit it, then explicitly approve saving a Gmail draft. Nothing is sent.</p>
             {approval?.status === 'saved' && <p className="review-footnote">A Gmail draft already exists for this message. Saving the working reply will replace that draft after confirmation; no additional Gmail draft will be created.</p>}
-            {approval && approval.status !== 'saved' && <p className="draft-notice">A previous Gmail draft operation is pending or uncertain. You can edit and regenerate locally, but Gmail saving remains blocked pending reconciliation.</p>}
+            {approval && approval.status !== 'saved' && <p className="draft-notice">A previous Gmail draft save had an unknown outcome, so saving is blocked to avoid a duplicate. Check Gmail Drafts for this conversation, then let Yesterbox look again. <button type="button" className="outline-button" onClick={() => void resolveBlocked()} disabled={resolving || saving}>{resolving ? 'Checking Gmail…' : 'I checked Gmail — unlock saving'}</button></p>}
+            {resolveNote && <p className="review-footnote" role="status">{resolveNote}</p>}
             {staleConversation && <p className="draft-notice" role="status">A newer message exists in this conversation. This preview uses the selected older email and cannot be saved as a Gmail draft. Review the latest conversation in Gmail before replying.</p>}
             <button type="button" className="outline-button" onClick={() => void generateReply()} disabled={detail?.truncated === true || generating || saving || savingLocal || (revision !== null && reply !== lastStoredTextRef.current)}>
               <Sparkles size={16}/>{generating ? 'Generating…' : reply ? 'Regenerate suggested reply' : 'Generate suggested reply'}

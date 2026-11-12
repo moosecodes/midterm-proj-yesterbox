@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   previewDraft: vi.fn(),
   saveDraft: vi.fn(),
   updateDraft: vi.fn(),
+  resolveDraft: vi.fn(),
   localDraft: vi.fn(),
   editLocalDraft: vi.fn(),
 }))
@@ -160,7 +161,7 @@ describe('ReviewQueue integration — preview regeneration with existing approva
         .mockResolvedValueOnce(draft('email-a', 'Second unsaved preview'))
       mount()
       selectEmail('Approval request A')
-      await screen.findByText(/A Gmail draft already exists|A previous Gmail draft operation is pending or uncertain/)
+      await screen.findByText(/A Gmail draft already exists|A previous Gmail draft save had an unknown outcome/)
 
       generate()
       expect(await screen.findByDisplayValue('First unsaved preview')).toBeTruthy()
@@ -243,5 +244,36 @@ describe('ReviewQueue integration — persistent working draft', () => {
     fireEvent.click(screen.getByRole('button', { name: /Approve & update Gmail draft/ }))
     await waitFor(() => expect(mocks.updateDraft).toHaveBeenCalledWith('email-a', 'Response for email-a', 1))
     expect(mocks.saveDraft).not.toHaveBeenCalled()
+  })
+})
+
+describe('ReviewQueue integration — unlocking a blocked conversation', () => {
+  const blocked = { approvals: [{
+    thread_id: 'thread-1', message_id: 'email-a', status: 'uncertain' as const,
+    draft_id: null, approved_at: 1762500000, updated_at: 1762500000,
+  }] }
+
+  it('re-checks Gmail on request and then allows saving again', async () => {
+    mocks.draftHistory.mockResolvedValueOnce(blocked).mockResolvedValue({ approvals: [] })
+    mocks.resolveDraft.mockResolvedValue({ thread_id: 'thread-1', resolution: 'released', draft_id: null, sent: false })
+    mount()
+    selectEmail('Approval request A')
+    generate()
+    const unlock = await screen.findByRole('button', { name: /I checked Gmail/ })
+    expect(screen.queryByRole('button', { name: /Approve & save to Gmail Drafts/ })).toBeNull()
+    fireEvent.click(unlock)
+    await waitFor(() => expect(mocks.resolveDraft).toHaveBeenCalledWith('thread-1'))
+    expect(await screen.findByRole('button', { name: /Approve & save to Gmail Drafts/ })).toBeTruthy()
+    expect(screen.getByText(/No Gmail draft exists in this conversation/)).toBeTruthy()
+    expect(mocks.saveDraft).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when the owner has not confirmed checking Gmail', async () => {
+    mocks.draftHistory.mockResolvedValue(blocked)
+    vi.stubGlobal('confirm', vi.fn(() => false))
+    mount()
+    selectEmail('Approval request A')
+    fireEvent.click(await screen.findByRole('button', { name: /I checked Gmail/ }))
+    expect(mocks.resolveDraft).not.toHaveBeenCalled()
   })
 })

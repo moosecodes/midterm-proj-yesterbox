@@ -12,6 +12,7 @@ export type DraftPreview = { message_id: string; to: string; subject: string; bo
 export type DraftApproval = { thread_id: string; message_id: string; status: 'pending' | 'saved' | 'uncertain'; draft_id: string | null; approved_at: number; updated_at: number }
 export type GmailDraft = { draft_id: string; thread_id: string | null; message_id: string | null }
 export type DraftSaved = { saved: true; draft_id: string; thread_id: string; sent: false; updated?: boolean }
+export type DraftResolution = { thread_id: string; resolution: 'adopted' | 'released'; draft_id: string | null; sent: false }
 export type LocalDraft = Omit<DraftPreview, 'saved'> & { synced: boolean; updated_at: number }
 export type LocalEdit = { message_id: string; revision: number; saved_locally: true }
 
@@ -87,6 +88,13 @@ export const api = {
     return request<DraftSaved>('/api/v2/drafts/update', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
       body: JSON.stringify({ message_id: messageId, body, approved: true, revision }),
+    })
+  },
+  async resolveDraft(threadId: string): Promise<DraftResolution> {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    return request<DraftResolution>('/api/v2/drafts/resolve', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      body: JSON.stringify({ thread_id: threadId, checked_gmail: true }),
     })
   },
   async exportMyData(): Promise<Blob> {

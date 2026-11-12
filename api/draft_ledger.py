@@ -1,7 +1,8 @@
 """Account-owned Gmail draft approval ledger, keyed by incoming message.
 
 Preserves historical thread-keyed rows and migrates them non-destructively.
-Pending/uncertain operations block every new write in their conversation.
+Pending/uncertain operations block every new write in their conversation
+until the owner re-checks Gmail (see resolve_blocked).
 Never stores message bodies or credentials.
 """
 import os
@@ -11,6 +12,8 @@ import uuid
 from pathlib import Path
 
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / '.yesterbox_cache' / 'draft_ledger.sqlite3'
+# A 'pending' row this old belongs to a request that died mid-write.
+STALE_PENDING_SECONDS = 10 * 60
 _KEYS = ('thread_id', 'message_id', 'status', 'draft_id', 'approved_at', 'updated_at')
 
 
@@ -126,6 +129,53 @@ def mark_uncertain(user_id: str, thread_id: str, operation_id: str):
         db.execute('''UPDATE draft_message_approvals SET status='uncertain',updated_at=?
             WHERE user_id=? AND thread_id=? AND operation_id=? AND status='pending' ''',
             (int(time.time()), user_id, thread_id, operation_id))
+
+
+def release(user_id: str, thread_id: str, operation_id: str) -> bool:
+    """Drop a reservation after Gmail *definitely* refused the create.
+
+    Only a still-pending row for this exact operation is removed, so a late
+    call can never erase a saved or uncertain record.
+    """
+    with _connection() as db:
+        cursor = db.execute('''DELETE FROM draft_message_approvals
+            WHERE user_id=? AND thread_id=? AND operation_id=? AND status='pending' ''',
+            (user_id, thread_id, operation_id))
+    return cursor.rowcount == 1
+
+
+def resolve_blocked(user_id: str, thread_id: str, draft_id: str | None, *, now=None) -> str | None:
+    from api.account_store import account_write_scope
+    with account_write_scope(user_id):
+        return _resolve_blocked_locked(user_id, thread_id, draft_id, now)
+
+
+def _resolve_blocked_locked(user_id, thread_id, draft_id, now):
+    """Clear an uncertain (or long-abandoned pending) approval after a Gmail check.
+
+    The caller MUST have just listed this conversation's Gmail drafts under
+    the account write fence. draft_id is the single draft found there, or
+    None when there is none. Returns 'adopted', 'released', or None when
+    nothing is blocked or a write is still in flight.
+    """
+    ts = int(time.time() if now is None else now)
+    with _connection() as db:
+        db.execute('BEGIN IMMEDIATE')
+        rows = db.execute('''SELECT message_id,status,updated_at FROM draft_message_approvals
+            WHERE user_id=? AND thread_id=? AND status!='saved' ''', (user_id, thread_id)).fetchall()
+        if not rows or any(status == 'pending' and updated_at > ts - STALE_PENDING_SECONDS
+                           for _, status, updated_at in rows):
+            return None
+        for message_id, _, _ in rows:
+            if draft_id:
+                db.execute('''UPDATE draft_message_approvals SET status='saved',draft_id=?,updated_at=?
+                    WHERE user_id=? AND thread_id=? AND message_id=? AND status!='saved' ''',
+                    (draft_id, ts, user_id, thread_id, message_id))
+            else:
+                db.execute('''DELETE FROM draft_message_approvals
+                    WHERE user_id=? AND thread_id=? AND message_id=? AND status!='saved' ''',
+                    (user_id, thread_id, message_id))
+    return 'adopted' if draft_id else 'released'
 
 
 def get(user_id: str, thread_id: str):
