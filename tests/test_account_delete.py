@@ -4,6 +4,9 @@ No Gmail APIs, network calls, or production databases are touched.
 """
 import sqlite3
 import io
+import hashlib
+from tools import offline_deletion_checkpoint as checkpoint
+from tools import deletion_approval as approval
 
 import pytest
 from cryptography.fernet import Fernet
@@ -61,6 +64,14 @@ def env(tmp_path, monkeypatch):
 
     remote = FakeRemote()
     monkeypatch.setattr(offsite, '_client', lambda: remote)
+    signer = tmp_path / 'trusted-operator'
+    signer.mkdir(mode=0o700)
+    checkpoint.generate_keys(signer, password='correct horse battery staple')
+    public = signer / 'checkpoint-public.pem'
+    monkeypatch.setenv(approval.PUBLIC_KEY_ENV, str(public))
+    monkeypatch.setenv(approval.PUBLIC_SHA_ENV, hashlib.sha256(public.read_bytes()).hexdigest())
+    checkpoint.add_checkpoint(signer, password='correct horse battery staple', initialize=True,
+        remote=(('isolated-test-registry','https://nyc3.digitaloceanspaces.com',offsite.PREFIX), set()))
     alice = account_store.get_or_create_user('alice-example-sub')
     bob = account_store.get_or_create_user('bob-example-sub')
     account_store.store_credentials(alice, '{"refresh_token":"ALICE_TEST_ONLY"}')
@@ -115,6 +126,18 @@ def _delete(client, csrf, confirmation='DELETE MY ACCOUNT'):
                        json={'confirm': confirmation}, headers={'X-CSRF-Token': csrf})
 
 
+def _signed_receipt(env, user_id, *, now=None):
+    # Synthetic offline operator: sign only after a real in-memory Spaces marker.
+    _, _, _, _, _, _, tmp = env
+    signer = tmp / 'trusted-operator'
+    uid_set = offsite.remote_deleted_ids()
+    scope = ('isolated-test-registry','https://nyc3.digitaloceanspaces.com',offsite.PREFIX)
+    remote = scope, {hashlib.sha256(uid.encode()).hexdigest() for uid in uid_set}
+    checkpoint.add_checkpoint(signer, password='correct horse battery staple', remote=remote)
+    return approval.issue_approval(signer, account_delete.pending_request(user_id),
+        password='correct horse battery staple', remote=remote, now=now)
+
+
 def test_disabled_by_default_and_requires_auth_csrf_and_typed_confirmation(env, monkeypatch):
     client, alice, *_ = env
     assert client.post('/api/v2/account/delete',
@@ -142,8 +165,15 @@ def test_deletion_cleans_owned_databases_fences_workers_keeps_other_account(env,
     csrf = _login(client)
     other_sid, _ = session_store.issue(alice)
     response = _delete(client, csrf)
-    assert response.status_code == 200, response.text
-    data = response.json()
+    assert response.status_code == 202, response.text
+    assert response.json()['pending_operator_approval'] is True
+    assert response.json()['deleted'] is False
+    assert account_store.load_credentials(alice) is not None
+    assert get_owned_job(ja, alice) is not None
+    # A separately signed operator receipt is required for destructive cleanup.
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete._sweep_owned(alice, receipt_sha256='0' * 64)
+    data = account_delete.finalize_account(_signed_receipt(env, alice))
     assert data['deleted'] is True
     assert data['google_revocation'] == 'confirmed'
     assert data['gmail_messages_or_drafts_deleted'] is False
@@ -195,8 +225,8 @@ def test_failed_provider_revocation_is_reported_without_resurrecting_data(env, m
     monkeypatch.setattr(account_delete, '_revoke_google_token', lambda _: False)
     csrf = _login(client)
     response = _delete(client, csrf)
-    assert response.status_code == 200
-    assert response.json()['google_revocation'] == 'unverified'
+    assert response.status_code == 202
+    assert account_delete.finalize_account(_signed_receipt(env, alice))['google_revocation'] == 'unverified'
     assert not account_store.account_is_usable(alice)
 
 
@@ -214,8 +244,10 @@ def test_partial_failure_disables_account_and_allows_privileged_reconciliation(e
     monkeypatch.setattr(account_delete, '_remove_owned', fail_usage)
     csrf = _login(client)
     response = _delete(client, csrf)
-    assert response.status_code == 503
-    assert 'synthetic' not in response.text
+    assert response.status_code == 202
+    signed = _signed_receipt(env, alice)
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account(signed)
     assert not account_store.account_is_usable(alice)
     assert client.get('/api/v2/jobs').status_code == 401
     assert account_store.load_credentials(bob) is not None
@@ -223,11 +255,13 @@ def test_partial_failure_disables_account_and_allows_privileged_reconciliation(e
         assert db.execute('SELECT deletion_state FROM users WHERE id=?',
                           (alice,)).fetchone()[0] == 'deleting'
     monkeypatch.setattr(account_delete, '_remove_owned', old_remove)
-    counts = account_delete._sweep_owned(alice)
-    assert isinstance(counts, dict)
-    assert not account_store.account_is_usable(alice)
+    # A consumed approval cannot be automatically replayed after partial
+    # cleanup. The account remains disabled pending privileged reconciliation.
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account(signed)
     with account_store._db() as db:
-        assert db.execute('SELECT 1 FROM users WHERE id=?', (alice,)).fetchone() is None
+        assert db.execute('SELECT deletion_state FROM users WHERE id=?',
+                          (alice,)).fetchone()[0] == 'deleting'
 
 
 def test_inflight_ai_usage_cannot_recreate_deleted_rows(env, monkeypatch):
@@ -236,7 +270,8 @@ def test_inflight_ai_usage_cannot_recreate_deleted_rows(env, monkeypatch):
     monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
     monkeypatch.setattr(account_delete, '_revoke_google_token', lambda _: True)
     csrf = _login(client)
-    assert _delete(client, csrf).status_code == 200
+    assert _delete(client, csrf).status_code == 202
+    account_delete.finalize_account(_signed_receipt(env, alice))
     completion = SimpleNamespace(
         model='gpt-4o-mini',
         usage=SimpleNamespace(prompt_tokens=12, completion_tokens=5),
@@ -310,3 +345,143 @@ def test_offsite_confirmation_occurs_before_owned_row_cleanup(env, monkeypatch):
         assert db.execute('SELECT COUNT(*) FROM openai_usage WHERE owner_id=?',
                           (alice,)).fetchone()[0] == 1
     assert not account_store.account_is_usable(alice)
+
+
+def test_missing_signed_approval_never_deletes_data(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account({})
+    assert account_store.load_credentials(alice) is not None
+    with usage._db() as db:
+        assert db.execute('SELECT COUNT(*) FROM openai_usage WHERE owner_id=?', (alice,)).fetchone()[0] == 1
+
+
+def test_expired_or_wrong_nonce_receipt_is_refused(env, monkeypatch):
+    import time
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    receipt = _signed_receipt(env, alice)
+    corrupted = __import__('copy').deepcopy(receipt)
+    corrupted['payload']['nonce'] = 'f' * 64
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account(corrupted)
+    with monkeypatch.context() as patches:
+        patches.setattr(approval.time, 'time', lambda: receipt['payload']['expires_at'] + 1)
+        with pytest.raises(account_delete.AccountCleanupFailed):
+            account_delete.finalize_account(receipt)
+    assert account_store.load_credentials(alice) is not None
+
+
+def test_signed_approval_cannot_be_replayed_after_success(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    monkeypatch.setattr(account_delete, '_revoke_google_token', lambda _: True)
+    assert _delete(client, _login(client)).status_code == 202
+    receipt = _signed_receipt(env, alice)
+    assert account_delete.finalize_account(receipt)['deleted'] is True
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account(receipt)
+
+
+def test_remote_history_rollback_blocks_signed_approval(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    receipt = _signed_receipt(env, alice)
+    remote = offsite._client()
+    remote.objects.clear()  # Simulate total erasure, including versions.
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account(receipt)
+    assert account_store.load_credentials(alice) is not None
+
+
+def test_signer_key_fingerprint_mismatch_blocks_cleanup(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    receipt = _signed_receipt(env, alice)
+    monkeypatch.setenv(approval.PUBLIC_SHA_ENV, '0' * 64)
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account(receipt)
+    assert account_store.load_credentials(alice) is not None
+
+
+def test_stale_checkpoint_fails_if_another_pending_deletion_is_published(env, monkeypatch):
+    client, alice, bob, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    alice_receipt = _signed_receipt(env, alice)
+    # The remote history evolves after Alice's approval is signed.
+    assert _delete(client, _login(client, who='bob')).status_code == 202
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account(alice_receipt)
+    assert account_store.load_credentials(alice) is not None
+    assert account_store.load_credentials(bob) is not None
+
+
+def test_signature_corruption_never_authorizes_cleanup(env, monkeypatch):
+    import copy
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    receipt = _signed_receipt(env, alice)
+    forged = copy.deepcopy(receipt)
+    forged['signature'] = 'AAA='
+    with pytest.raises(account_delete.AccountCleanupFailed):
+        account_delete.finalize_account(forged)
+    assert account_store.load_credentials(alice) is not None
+
+
+def test_pending_request_persists_and_has_unique_nonce(env, monkeypatch):
+    client, alice, bob, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    first = account_delete.pending_request(alice)
+    assert len(first['nonce']) == 64
+    assert account_delete.pending_request(alice) == first
+    assert _delete(client, _login(client, who='bob')).status_code == 202
+    second = account_delete.pending_request(bob)
+    assert first['nonce'] != second['nonce']
+
+
+def test_unconfigured_signer_rejects_before_disabling_account(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    monkeypatch.delenv(approval.PUBLIC_KEY_ENV)
+    assert _delete(client, _login(client)).status_code == 503
+    assert account_store.account_is_usable(alice)
+    assert account_store.load_credentials(alice) is not None
+
+
+def test_operator_finalization_respects_deletion_feature_flag(env, monkeypatch):
+    client, alice, *_ = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    receipt = _signed_receipt(env, alice)
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '0')
+    with pytest.raises(account_delete.AccountCleanupFailed, match='not enabled'):
+        account_delete.finalize_account(receipt)
+    assert account_store.load_credentials(alice) is not None
+
+
+def test_operator_cli_signs_receipt_from_private_request_file(env, monkeypatch):
+    import getpass
+    client, alice, _, _, _, _, tmp = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert _delete(client, _login(client)).status_code == 202
+    signer = tmp / 'trusted-operator'
+    scope = ('isolated-test-registry', 'https://nyc3.digitaloceanspaces.com', offsite.PREFIX)
+    remote = (scope, {hashlib.sha256(x.encode()).hexdigest() for x in offsite.remote_deleted_ids()})
+    checkpoint.add_checkpoint(signer, password='correct horse battery staple', remote=remote)
+    request_file = tmp / 'pending-request.json'
+    receipt_file = tmp / 'signed-receipt.json'
+    assert approval.main(['request', '--user-id', alice, '--output', str(request_file)]) == 0
+    monkeypatch.setattr(getpass, 'getpass', lambda prompt: 'correct horse battery staple')
+    assert approval.main(['approve', '--directory', str(signer),
+                          '--request', str(request_file), '--output', str(receipt_file)]) == 0
+    assert receipt_file.stat().st_mode & 0o077 == 0
+    result = account_delete.finalize_account(__import__('json').loads(receipt_file.read_text()))
+    assert result['deleted'] is True

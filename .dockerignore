@@ -11,6 +11,8 @@
 !tools/
 !tools/deletion_registry.py
 !tools/offsite_deletion_registry.py
+!tools/offline_deletion_checkpoint.py
+!tools/deletion_approval.py
 !frontend/
 !frontend/package.json
 !frontend/package-lock.json

@@ -48,3 +48,10 @@ def test_backup_container_top_level_offsite_import(tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_dockerfile_copies_checkpoint_gate_and_offline_verifier():
+    dockerfile = (Path(__file__).resolve().parents[1] / 'deploy' / 'Dockerfile').read_text()
+    assert 'COPY tools/offline_deletion_checkpoint.py ./tools/offline_deletion_checkpoint.py' in dockerfile
+    assert 'COPY tools/deletion_approval.py ./tools/deletion_approval.py' in dockerfile
+    assert 'checkpoint-private.pem' not in dockerfile

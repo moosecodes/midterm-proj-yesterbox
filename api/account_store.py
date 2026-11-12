@@ -143,6 +143,12 @@ def _db():
         connection.execute("ALTER TABLE users ADD COLUMN deletion_state TEXT NOT NULL DEFAULT 'active'")
     connection.execute('''CREATE TABLE IF NOT EXISTS deleted_account_ids (
         user_id TEXT PRIMARY KEY, deleted_at INTEGER NOT NULL)''')
+    connection.execute('''CREATE TABLE IF NOT EXISTS pending_account_deletions (
+        user_id TEXT PRIMARY KEY NOT NULL,
+        nonce TEXT NOT NULL UNIQUE,
+        requested_at INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','finalizing')),
+        receipt_sha256 TEXT)''')
     connection.execute('''CREATE TABLE IF NOT EXISTS google_credentials (
         user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
         encrypted_json BLOB NOT NULL)''')

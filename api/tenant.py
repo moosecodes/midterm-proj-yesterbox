@@ -4,6 +4,7 @@ import os
 from typing import Literal
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from api.account_store import load_credentials, CredentialStoreError, CredentialDecryptionError
 from api import session_store
@@ -87,7 +88,7 @@ def delete_my_account(
         # An account in deleting state stays inaccessible until repaired.
         raise HTTPException(503, 'Deletion could not be completed; contact support') from exc
     request.session.clear()
-    return result
+    return JSONResponse(result, status_code=202, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/account/export")
