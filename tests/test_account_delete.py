@@ -485,3 +485,76 @@ def test_operator_cli_signs_receipt_from_private_request_file(env, monkeypatch):
     assert receipt_file.stat().st_mode & 0o077 == 0
     result = account_delete.finalize_account(__import__('json').loads(receipt_file.read_text()))
     assert result['deleted'] is True
+
+
+def test_operator_cli_end_to_end_and_old_backup_restore_rejected(env, monkeypatch):
+    """Disposable staging rehearsal, using synthetic accounts and fake Spaces.
+
+    Exercise the actual CLI export/sign/finalize entrypoints, then prove a
+    pre-deletion SQLite snapshot cannot be staged after a deletion was signed.
+    No network, Gmail, or production data is involved.
+    """
+    import getpass
+    import json
+    import os
+    from tools import backup_sqlite as backups
+
+    client, alice, bob, _, _, _, tmp = env
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    monkeypatch.setattr(account_delete, '_revoke_google_token', lambda _: True)
+
+    # Represent a verified backup produced before the account owner deleted.
+    snapshot = backups.create_backup(
+        tmp / 'synthetic-pre-deletion-snapshots', env=os.environ,
+        require_all=False,
+    )
+
+    result = _delete(client, _login(client))
+    assert result.status_code == 202
+    assert result.json()['pending_operator_approval'] is True
+    assert result.json()['deleted'] is False
+    assert not account_store.account_is_usable(alice)
+    assert account_store.load_credentials(alice) is not None
+    assert account_store.load_credentials(bob) is not None
+
+    request = tmp / 'pending-request.json'
+    receipt = tmp / 'approved-receipt.json'
+    signer = tmp / 'trusted-operator'
+    assert approval.main(['request', '--user-id', alice, '--output', str(request)]) == 0
+    assert request.stat().st_mode & 0o077 == 0
+
+    # Simulate the separately administered Mac checkpointing the exact Spaces
+    # history after the deletion marker has been published.
+    identifiers = offsite.remote_deleted_ids()
+    scope = ('isolated-test-registry', 'https://nyc3.digitaloceanspaces.com', offsite.PREFIX)
+    remote = (scope, {hashlib.sha256(uid.encode()).hexdigest() for uid in identifiers})
+    checkpoint.add_checkpoint(
+        signer, password='correct horse battery staple', remote=remote,
+    )
+    assert checkpoint.verify_remote(signer, remote=remote) == 1
+
+    monkeypatch.setattr(getpass, 'getpass', lambda _: 'correct horse battery staple')
+    assert approval.main([
+        'approve', '--directory', str(signer),
+        '--request', str(request), '--output', str(receipt),
+    ]) == 0
+    assert receipt.stat().st_mode & 0o077 == 0
+    assert approval.main(['finalize', '--receipt', str(receipt)]) == 0
+    assert account_store.load_credentials(alice) is None
+    assert account_store.load_credentials(bob) is not None
+
+    # The signed receipt is single-use and deleted credentials cannot return.
+    assert approval.main(['finalize', '--receipt', str(receipt)]) == 1
+    assert not account_store.account_is_usable(alice)
+
+    # A historic database backup still contains the deleted account.  Even
+    # with a complete remote registry, restoring that snapshot must fail.
+    monkeypatch.setenv('YESTERBOX_ENV', 'production')
+    stage = tmp / 'forbidden-restored-databases'
+    with pytest.raises(ValueError, match='restore|resurrect|tombstone'):
+        backups.stage_restore(
+            snapshot, stage,
+            deletion_registry=tmp / 'separate-registry' / 'registry.sqlite3',
+            offline_checkpoint_dir=signer,
+        )
+    assert not stage.exists()
