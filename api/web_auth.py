@@ -163,7 +163,8 @@ def me(request: Request):
     record = session_store.resolve(request.session.get("sid"))
     if not record:
         raise HTTPException(401, "Not authenticated")
-    return {"authenticated": True, "user_id": record["user_id"]}
+    return {"authenticated": True, "user_id": record["user_id"],
+            "account_deletion_enabled": os.getenv("YESTERBOX_ENABLE_ACCOUNT_DELETION") == "1"}
 
 
 @router.get("/csrf")

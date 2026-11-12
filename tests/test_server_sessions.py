@@ -69,3 +69,13 @@ def test_user_revocation(monkeypatch):
         session_store.revoke_user('a')
         assert session_store.resolve(a) is None
         assert session_store.resolve(b)['user_id'] == 'b'
+
+
+def test_deletion_capability_is_disabled_unless_server_flag_is_enabled(client, monkeypatch):
+    client.post('/_test/login')
+    monkeypatch.delenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', raising=False)
+    assert client.get('/auth/me').json()['account_deletion_enabled'] is False
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
+    assert client.get('/auth/me').json()['account_deletion_enabled'] is True
+    monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '0')
+    assert client.get('/auth/me').json()['account_deletion_enabled'] is False

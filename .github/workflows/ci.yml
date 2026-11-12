@@ -32,10 +32,11 @@ jobs:
             requirements-api.txt
             requirements-auth.txt
             requirements-web-auth.txt
+            requirements-offsite-registry.txt
       - name: Install runtime dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt -r requirements-api.txt -r requirements-auth.txt -r requirements-web-auth.txt
+          python -m pip install -r requirements.txt -r requirements-api.txt -r requirements-auth.txt -r requirements-web-auth.txt -r requirements-offsite-registry.txt
           python -m pip check
       - name: Verify Python syntax
         run: python -m compileall -q api evaluation tests tools
@@ -64,5 +65,20 @@ jobs:
         run: npm ci
       - name: Run unit tests
         run: npm test
+      - name: Run React integration tests
+        run: npm run test:ui
       - name: Typecheck and production build
         run: npm run build
+
+  api-image:
+    name: Production API image imports
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production API image
+        run: docker build -f deploy/Dockerfile -t yesterbox-api-ci .
+      - name: Verify runtime registry imports
+        run: >-
+          docker run --rm --entrypoint python yesterbox-api-ci
+          -c "import boto3, tools.deletion_registry, tools.offsite_deletion_registry, tools.offline_deletion_checkpoint, tools.deletion_approval; print('Production imports: PASS')"
