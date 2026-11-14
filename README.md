@@ -13,7 +13,7 @@ Yesterbox helps users review recent Gmail, prioritize messages, extract requests
 1. **Sign in with Google.** OAuth login creates a tenant-scoped session and connects Gmail read/compose access.
 2. **Review your inbox.** Inspect recent messages, subjects, sender details, and source text.
 3. **Run an AI assessment.** A background worker classifies importance, summarizes messages, and surfaces suggested actions and dates.
-4. **Open the review queue.** Select a message, inspect the original context, and generate a proposed response.
+4. **Open the draft queue.** Select a message, inspect the original context, and generate a proposed response.
 5. **Edit before saving.** A local working draft persists with revision checks; regeneration replaces the working proposal.
 6. **Save intentionally.** Yesterbox creates or updates a Gmail draft after confirmation. It never sends it.
 7. **Inspect reliability.** Assessment job status, failure codes, usage, estimated costs, and performance metrics are available in the app.
@@ -41,7 +41,7 @@ flowchart LR
 
 | Layer | Main technologies and safeguards |
 | --- | --- |
-| UI | React 19, TypeScript, Vite, review queue, editable drafts, metrics |
+| UI | React 19, TypeScript, Vite, draft queue, editable drafts, metrics |
 | API | FastAPI, server-side sessions, OAuth, CSRF checks, account-scoped endpoints |
 | AI | Structured assessment, request extraction, reply composer, grounding and quality gates |
 | Jobs | SQLite-backed work queue, worker heartbeats, retries, quotas and usage accounting |

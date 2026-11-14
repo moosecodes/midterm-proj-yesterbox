@@ -207,8 +207,8 @@ async function mockBackend(page: Page, options: MockOptions = {}) {
 async function openReview(page: Page) {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'A clearer way to start.' })).toBeVisible()
-  await page.getByRole('button', { name: 'Review queue' }).click()
-  await expect(page.getByRole('heading', { name: 'Your review queue.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Draft queue' }).click()
+  await expect(page.getByRole('heading', { name: 'Your draft queue.' })).toBeVisible()
 }
 
 async function selectReview(page: Page, subject: string) {
@@ -235,7 +235,7 @@ test('authenticated dashboard opens Inbox and retrieves a selected email', async
   expect(mock.unexpected).toEqual([])
 })
 
-test('Review Queue loads prioritized reply recommendations', async ({ page }) => {
+test('Draft Queue loads prioritized reply recommendations', async ({ page }) => {
   const mock = await mockBackend(page)
   await openReview(page)
   await expect(page.locator('.review-row')).toHaveCount(2)

@@ -28,7 +28,7 @@ import {
   type Session,
 } from './api'
 
-type View = 'overview' | 'inbox' | 'review' | 'jobs' | 'metrics'
+import { usePageNavigation } from './navigation'
 const time = (s: string) => {
   const d = new Date(s)
   return Number.isNaN(d.valueOf()) ? s : d.toLocaleString()
@@ -58,7 +58,7 @@ const badge = (p: string) =>
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
-  const [view, setView] = useState<View>('overview')
+  const [view, setView] = usePageNavigation()
   const [inboxFocus, setInboxFocus] = useState<string | null>(null)
   const [inbox, setInbox] = useState<InboxType | null>(null)
   const [jobs, setJobs] = useState<Job[]>([])
@@ -311,7 +311,7 @@ function App() {
           [
             ['overview', LayoutDashboard, 'Overview'],
             ['inbox', Inbox, 'Inbox'],
-            ['review', Sparkles, 'Review queue'],
+            ['review', Sparkles, 'Draft queue'],
             ['jobs', Clock3, 'Assessment jobs'],
             ['metrics', Activity, 'Metrics'],
           ] as const
@@ -319,6 +319,7 @@ function App() {
           <button
             key={id}
             className={`nav-link ${view === id ? 'active' : ''}`}
+            aria-current={view === id ? 'page' : undefined}
             onClick={() => setView(id)}
           >
             <Icon size={18} />
@@ -361,7 +362,7 @@ function App() {
                 : view === 'inbox'
                   ? 'Inbox'
                   : view === 'review'
-                    ? 'Review queue'
+                    ? 'Draft queue'
                     : view === 'jobs'
                       ? 'Assessment jobs'
                       : 'Metrics'}
@@ -391,14 +392,14 @@ function App() {
         <div className="content">
           <div className="heading-row">
             <div>
-              <p className="eyebrow">YESTERBOX / {view.toUpperCase()}</p>
+              <p className="eyebrow">YESTERBOX / {view === 'review' ? 'DRAFTS' : view.toUpperCase()}</p>
               <h1>
                 {view === 'overview'
                   ? 'A clearer way to start.'
                   : view === 'inbox'
                     ? 'Your inbox.'
                     : view === 'review'
-                      ? 'Your review queue.'
+                      ? 'Your draft queue.'
                       : view === 'jobs'
                         ? 'Assessment history.'
                         : 'Operational metrics.'}
@@ -407,7 +408,7 @@ function App() {
                 {view === 'overview'
                   ? 'The important things, without the noise.'
                   : view === 'inbox'
-                    ? `Recent messages from ${inbox?.account || 'your Gmail account'}`
+                    ? `Messages from the last 3 days for ${inbox?.account || 'your Gmail account'}`
                     : view === 'review'
                       ? 'Prioritized reply recommendations. Your decision is final.'
                       : view === 'jobs'

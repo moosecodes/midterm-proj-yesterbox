@@ -1159,7 +1159,7 @@ footer {
   }
 }
 
-/* Step 10C — AI review queue */
+/* Step 10C — AI draft queue */
 .review-running {
   margin-bottom: 22px;
   display: flex;
@@ -1729,4 +1729,38 @@ select:focus-visible {
 }
 .draft-saved {
   color: var(--success);
+}
+
+.draft-activity > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.draft-activity > summary::-webkit-details-marker {
+  display: none;
+}
+.draft-activity > summary::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-right: 2px solid var(--ink-muted);
+  border-bottom: 2px solid var(--ink-muted);
+  transform: rotate(45deg);
+  margin: 0 4px 4px 12px;
+}
+.draft-activity[open] > summary::after {
+  transform: rotate(225deg);
+  margin-bottom: 0;
+}
+.draft-activity:not([open]) > summary {
+  border-bottom: 0;
+}
+.draft-activity > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -4px;
+}
+.draft-activity-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 16px 22px 0;
 }

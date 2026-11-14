@@ -15,7 +15,7 @@ Use a **separate fictional/test Gmail mailbox**; redact identifying details and 
 
 - Login or overview (with fictional data)
 - Inbox with AI categories / priority
-- Review queue, source email and draft preview
+- Draft queue, source email and draft preview
 - Edited draft / Gmail draft saved state
 - Metrics dashboard and jobs list
 - CI checks and architecture diagram

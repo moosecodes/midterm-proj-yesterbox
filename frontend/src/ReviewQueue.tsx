@@ -363,14 +363,16 @@ export default function ReviewQueue({
           <span className="priority low">{totals.low} low</span>
         </div>
       </section>
-      <section className="panel draft-activity">
-        <div className="panel-title">
+      <details className="panel draft-activity">
+        <summary className="panel-title">
           <div>
             <h2>Gmail Drafts & approvals</h2>
             <p>
               Account-specific draft metadata; email bodies are not stored in the approval history
             </p>
           </div>
+        </summary>
+        <div className="draft-activity-toolbar">
           <button
             type="button"
             className="outline-button"
@@ -408,12 +410,12 @@ export default function ReviewQueue({
             <small>Message {entry.message_id.slice(-10)}</small>
           </div>
         ))}
-      </section>
+      </details>
       <div className="review-columns">
         <section className="panel">
           <div className="panel-title">
             <div>
-              <h2>Reply review queue</h2>
+              <h2>Draft queue</h2>
               <p>Only messages flagged as needing an email reply</p>
             </div>
             <Mail size={18} />

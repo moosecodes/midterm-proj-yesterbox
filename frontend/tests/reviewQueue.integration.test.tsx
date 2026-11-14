@@ -212,9 +212,7 @@ describe('ReviewQueue integration — draft safety', () => {
     await screen.findByRole('textbox', { name: /Reply body/ })
     fireEvent.click(screen.getByRole('button', { name: /Approve & save to Gmail Drafts/ }))
     expect(mocks.saveDraft).toHaveBeenCalledOnce()
-    const queueSection = screen
-      .getByRole('heading', { name: 'Reply review queue' })
-      .closest('section')!
+    const queueSection = screen.getByRole('heading', { name: 'Draft queue' }).closest('section')!
     expect(
       within(queueSection)
         .getByRole('button', { name: /Approval request B/ })
