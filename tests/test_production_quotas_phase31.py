@@ -34,7 +34,7 @@ def _prod_env():
     names = ('JOBS','ACCOUNTS','USAGE','DRAFT_LEDGER','SESSIONS','OAUTH_STATE','SECURITY','WORKER_STATE')
     env = {f'YESTERBOX_{name}_DB': f'/app/.yesterbox_cache/{name.lower()}.sqlite3' for name in names}
     env.update(YESTERBOX_ENV='production', YESTERBOX_MULTIUSER='1', YESTERBOX_COOKIE_SECURE='1',
-               YESTERBOX_GOOGLE_REDIRECT_URI='https://app.example.org/auth/callback',
+               YESTERBOX_GOOGLE_REDIRECT_URI='https://app.example.org/auth/callback', YESTERBOX_FRONTEND_URL='https://app.example.org/',
                YESTERBOX_SESSION_SECRET='x'*64, YESTERBOX_TOKEN_ENCRYPTION_KEY=Fernet.generate_key().decode(),
                YESTERBOX_AI_QUOTAS_REQUIRED='1', YESTERBOX_AI_DAILY_USD='0.25', YESTERBOX_AI_MONTHLY_USD='5',
                YESTERBOX_MODEL='gpt-6-luna', YESTERBOX_PRICED_MODEL='gpt-6-luna', YESTERBOX_PRICE_INPUT_PER_1M_USD='0.10',

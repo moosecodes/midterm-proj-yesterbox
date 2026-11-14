@@ -30,7 +30,7 @@ This is an **operator checklist, not an automated deployment authorization**. Re
 
 ## C. Controlled deployment (operator action)
 
-- [ ] Do a dry-run of the production deployment procedure; do not ignore a worker-running blocker.
+- [ ] Do a dry-run of the production deployment procedure (`deploy/deploy-production.sh --dry-run`). It validates the Compose file and reports whether the worker is running; a real run stops and restarts the worker itself.
 - [ ] Obtain a maintenance window, record the previous verified image/commit and backup ID, then deploy `main` using approved infrastructure runbook.
 - [ ] Verify API and edge healthy and worker processing jobs after restart; inspect logs for errors without exposing private mail.
 - [ ] Perform a real OAuth sign-in using an explicitly designated test Gmail account.

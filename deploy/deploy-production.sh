@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+# Deploy the current origin/main to production.
+#
+#   deploy/deploy-production.sh --dry-run   run every read-only check, change nothing
+#   deploy/deploy-production.sh             deploy
+#
+# The script owns the worker's lifecycle: a running worker is stopped before
+# the API is replaced and started again afterwards, on the new image. A job
+# that was in flight is not lost: its lease expires and the queue retries it.
 set -Eeuo pipefail
 
 cd "$(dirname "$0")/.."
@@ -10,6 +18,9 @@ if [[ $# -gt 1 ]] || { [[ $# -eq 1 ]] && [[ "$1" != "--dry-run" ]]; }; then
   echo "Usage: $0 [--dry-run]"
   exit 2
 fi
+
+DRY_RUN=false
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
 
 echo "==> Checking production environment"
 
@@ -23,11 +34,6 @@ if [[ -n "$(git status --porcelain)" ]]; then
   exit 1
 fi
 
-if [[ "${1:-}" == "--dry-run" ]]; then
-  echo "==> Dry run completed. No deployment performed."
-  exit 0
-fi
-
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "ERROR: Missing production environment file."
   exit 1
@@ -39,16 +45,45 @@ COMPOSE=(
   -f "$COMPOSE_FILE"
 )
 
-echo "==> Checking worker state"
-worker_services=$("${COMPOSE[@]}" ps --status running --services worker) || {
-  echo "ERROR: Could not determine production worker status."
-  exit 1
+service_running() {
+  local services
+  services=$("${COMPOSE[@]}" ps --status running --services "$1") || {
+    echo "ERROR: Could not determine $1 status." >&2
+    exit 1
+  }
+  grep -qx "$1" <<< "$services"
 }
 
-if grep -qx worker <<< "$worker_services"; then
-  echo "ERROR: Production worker is running. Investigate before deploying."
-  exit 1
+echo "==> Validating Docker Compose"
+"${COMPOSE[@]}" config --quiet
+
+echo "==> Checking worker state"
+if service_running worker; then
+  worker_was_running=true
+  echo "Worker is running: it will be stopped before the API is replaced, then restarted."
+else
+  worker_was_running=false
+  echo "Worker is not running: it will be started after the API is healthy."
 fi
+
+if [[ "$DRY_RUN" == "true" ]]; then
+  echo "==> Dry run completed. No deployment performed."
+  echo "A real run would: fetch and fast-forward main, build api/worker/edge,"
+  echo "stop the worker if running, replace api and edge, wait for API health,"
+  echo "start the worker, and check the public HTTPS endpoint."
+  exit 0
+fi
+
+worker_stopped_by_script=false
+on_exit() {
+  local status=$?
+  if [[ "$status" -ne 0 && "$worker_stopped_by_script" == "true" ]]; then
+    echo "ERROR: Deployment failed AFTER the worker was stopped. The worker is NOT running."
+    echo "       Fix the problem, then rerun this script or start it with:"
+    echo "       ${COMPOSE[*]} up -d --no-deps worker"
+  fi
+}
+trap on_exit EXIT
 
 echo "==> Fetching latest main"
 git fetch origin main
@@ -56,11 +91,17 @@ git fetch origin main
 echo "==> Fast-forwarding main"
 git merge --ff-only origin/main
 
-echo "==> Validating Docker Compose"
+echo "==> Validating Docker Compose for the fetched revision"
 "${COMPOSE[@]}" config --quiet
 
 echo "==> Building production images"
-"${COMPOSE[@]}" build api edge
+"${COMPOSE[@]}" build api worker edge
+
+if [[ "$worker_was_running" == "true" ]]; then
+  echo "==> Stopping worker"
+  "${COMPOSE[@]}" stop --timeout 30 worker
+  worker_stopped_by_script=true
+fi
 
 echo "==> Deploying API and frontend"
 "${COMPOSE[@]}" up -d --no-build --no-deps api edge
@@ -92,6 +133,26 @@ if [[ "$healthy" != "true" ]]; then
   exit 1
 fi
 
+echo "==> Starting worker"
+"${COMPOSE[@]}" up -d --no-build --no-deps worker
+
+worker_up=false
+for attempt in {1..10}; do
+  if service_running worker; then
+    worker_up=true
+    break
+  fi
+  sleep 2
+done
+
+if [[ "$worker_up" != "true" ]]; then
+  echo "ERROR: Worker did not stay running. Check its logs (preflight failures stop it)."
+  "${COMPOSE[@]}" ps -a
+  worker_stopped_by_script=true
+  exit 1
+fi
+worker_stopped_by_script=false
+
 echo "==> Checking HTTPS endpoint"
 DOMAIN=$("${COMPOSE[@]}" config --format json | python3 -c '
 import json, sys
@@ -105,12 +166,7 @@ curl --fail --silent --show-error \
   "$DOMAIN/health" >/dev/null
 
 echo "==> Checking edge container"
-edge_services=$("${COMPOSE[@]}" ps --status running --services edge) || {
-  echo "ERROR: Could not determine edge container status."
-  exit 1
-}
-
-if ! grep -qx edge <<< "$edge_services"; then
+if ! service_running edge; then
   echo "ERROR: Edge container is not running."
   "${COMPOSE[@]}" ps -a
   exit 1

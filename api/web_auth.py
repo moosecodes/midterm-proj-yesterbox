@@ -28,6 +28,15 @@ SCOPES = [
 ]
 
 
+def _frontend_redirect_url():
+    """Server-configured landing page; in production only the same-origin root."""
+    from api.preflight import DEV_FRONTEND_URL, frontend_redirect_issue
+
+    if os.getenv("YESTERBOX_ENV") == "production" and frontend_redirect_issue():
+        raise HTTPException(503, "Production frontend redirect is not configured safely")
+    return os.getenv("YESTERBOX_FRONTEND_URL", DEV_FRONTEND_URL)
+
+
 def _configuration():
     client_file = os.getenv("YESTERBOX_GOOGLE_WEB_CLIENT_FILE", "credentials-web.json")
     redirect_uri = os.getenv("YESTERBOX_GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/auth/callback")
@@ -76,6 +85,9 @@ def login(request: Request):
 
 @router.get("/callback")
 def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
+    # Resolve the landing page first: a misconfigured server must fail before
+    # any sign-in state is consumed or a session is issued.
+    frontend_url = _frontend_redirect_url()
     expected_state = request.session.pop("oauth_state", None)
     if not expected_state or not state or not secrets.compare_digest(expected_state, state):
         raise HTTPException(400, "OAuth state invalid or expired")
@@ -148,11 +160,6 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     sid, csrf = session_store.issue(user_id)
     request.session["sid"] = sid
     request.session["csrf"] = csrf
-    frontend_url = os.getenv(
-        "YESTERBOX_FRONTEND_URL",
-        "http://127.0.0.1:5173/",
-    )
-
     return RedirectResponse(
         url=frontend_url,
         status_code=303,
