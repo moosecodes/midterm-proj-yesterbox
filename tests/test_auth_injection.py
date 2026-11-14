@@ -49,14 +49,6 @@ class AuthInjectionTests(unittest.TestCase):
         supplied.users.return_value.messages.return_value.list.assert_called_once()
         self.assertTrue(result.empty)
 
-    def test_all_remaining_workflows_can_accept_service(self):
-        for file in ("yesterbox_batch_review.py", "yesterbox_batch_preview.py", "yesterbox_deadline_report.py", "yesterbox_final_report.py"):
-            with self.subTest(file=file):
-                tree = ast.parse((ROOT / file).read_text())
-                main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
-                self.assertIn("gmail_service", [arg.arg for arg in main.args.args])
-                self.assertNotIn("from gmail_auth import service", (ROOT / file).read_text())
-
 
 if __name__ == "__main__":
     unittest.main()

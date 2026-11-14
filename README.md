@@ -65,17 +65,20 @@ flowchart LR
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt -r requirements-api.txt -r requirements-auth.txt -r requirements-web-auth.txt -r requirements-offsite-registry.txt
+python -m pip install -r requirements-ci.lock   # pinned runtime, test and lint versions
 cd frontend && npm ci && cd ..
 ```
 
-For interactive use, configure your own Google OAuth **Web application** credentials (`credentials-web.json`) and private environment settings; see `deploy/compose.local.yaml` and `api/web_auth.py`. **Do not commit or share OAuth JSON, API keys, `.env*`, checkpoint private keys, or SQLite databases.** For local development, start FastAPI and a worker using private settings and use `cd frontend && npm run dev` to proxy `/auth` and `/api` to `127.0.0.1:8000`. The legacy CLI (`python yesterbox.py`) requires separate Desktop OAuth configuration; see the source workflows for legacy commands.
+For interactive use, configure your own Google OAuth **Web application** credentials (`credentials-web.json`) and private environment settings; copy `.env.example` to `.env`, fill it in, and run `python tools/check_local_setup.py`. **Do not commit or share OAuth JSON, API keys, `.env*`, checkpoint private keys, or SQLite databases.** For local development, start FastAPI and a worker using private settings and use `cd frontend && npm run dev` to proxy `/auth` and `/api` to `127.0.0.1:8000`. The legacy CLI (`python yesterbox.py`) requires separate Desktop OAuth configuration; see the source workflows for legacy commands.
 
 ## Quality gates
 
 ```bash
-# Offline Python / security regression suite
-python3 -m pytest tests/ -q
+# Offline Python / security regression suite (needs no credentials or .env)
+python3 -m pytest -q
+
+# Lint (correctness rules; configured in pyproject.toml)
+ruff check .
 
 # React unit tests, React integration tests and production build
 cd frontend

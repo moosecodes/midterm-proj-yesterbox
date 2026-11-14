@@ -8,7 +8,7 @@ unsafe to infer a user's ownership from a hash or guess from message content.
 
 ## Safeguard
 
-When `YESTERBOX_MULTIUSER=1`, `gmail_drafts.assess_inbox` ignores the shared
+When `YESTERBOX_MULTIUSER=1`, `inbox_assessment.assess_inbox` ignores the shared
 cache, even when `YESTERBOX_DISABLE_CACHE` is unset. This applies to both the
 multi-user worker and any legacy assessment code that might execute in the
 production process. Standalone CLI mode still caches as before. A future

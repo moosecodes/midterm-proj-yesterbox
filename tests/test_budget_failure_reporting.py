@@ -5,7 +5,7 @@ No network and no credentials required.
 import pandas as pd
 import pytest
 
-import gmail_drafts
+import inbox_assessment
 from api.jobs import create_job, get_job
 from api.metrics import SAFE_ERROR_CODES, summarize_jobs
 from api.quota import BudgetConfigurationError, BudgetExceeded
@@ -43,9 +43,9 @@ def test_assess_inbox_stops_on_budget_error(monkeypatch, job_db):
         calls.append(row.name)
         raise BudgetExceeded('limit')
 
-    monkeypatch.setattr(gmail_drafts, 'assess_email', assess)
+    monkeypatch.setattr(inbox_assessment, 'assess_email', assess)
     with pytest.raises(BudgetExceeded):
-        gmail_drafts.assess_inbox(_frame(), mailbox_email='me@example.com')
+        inbox_assessment.assess_inbox(_frame(), mailbox_email='me@example.com')
     # The remaining messages are not attempted: each would fail the same way.
     assert calls == ['m0']
 
@@ -54,15 +54,15 @@ def test_assess_inbox_still_skips_ordinary_failures(monkeypatch, job_db):
     def assess(row):
         raise ValueError('bad model output')
 
-    monkeypatch.setattr(gmail_drafts, 'assess_email', assess)
-    assert gmail_drafts.assess_inbox(_frame(), mailbox_email='me@example.com') == {}
+    monkeypatch.setattr(inbox_assessment, 'assess_email', assess)
+    assert inbox_assessment.assess_inbox(_frame(), mailbox_email='me@example.com') == {}
 
 
 def test_job_fails_with_budget_code(monkeypatch, job_db):
-    monkeypatch.setattr(gmail_drafts, 'assess_email',
+    monkeypatch.setattr(inbox_assessment, 'assess_email',
                         lambda row: (_ for _ in ()).throw(BudgetExceeded('limit')))
     ident = create_job()['id']
-    run_once(lambda: gmail_drafts.assess_inbox(_frame(), mailbox_email='me@example.com'))
+    run_once(lambda: inbox_assessment.assess_inbox(_frame(), mailbox_email='me@example.com'))
     job = get_job(ident)
     assert job['status'] == 'failed'
     assert job['error_code'] == 'ai_budget_exceeded'

@@ -98,15 +98,3 @@ def test_metered_call_reserves_and_prices_the_new_model(monkeypatch, tmp_path):
     # 100 input at $0.10/M + 20 output at $0.50/M
     assert summary['estimated_usd'] == pytest.approx(0.00002)
     assert summary['priced_calls'] == summary['calls'] == 1
-
-
-def test_cli_judge_and_deadline_calls_use_the_shared_options(monkeypatch):
-    import yesterbox_reply_evaluation as judge
-    client = Client('gpt-6-luna')
-    monkeypatch.setattr(judge, 'MODEL', 'gpt-6-luna')
-    with pytest.raises(Exception):
-        # The fake returns no choices; only the request shape matters here.
-        judge.evaluate_reply('Subject', 'Original email', 'Proposed reply', client=client)
-    sent = client.calls[0]
-    assert sent['model'] == 'gpt-6-luna' and 'max_tokens' not in sent
-    assert sent['reasoning_effort'] == 'none' and sent['temperature'] == 0

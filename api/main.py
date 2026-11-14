@@ -136,7 +136,7 @@ def assessment_reader(service, owner_id=None):
     Never drafts or sends. API response excludes email bodies and raw exceptions.
     """
     from gmail_auth import get_gmail_profile
-    from gmail_drafts import assess_inbox
+    from inbox_assessment import assess_inbox
 
     account = get_gmail_profile(service)["emailAddress"]
     frame = inbox_reader(service)

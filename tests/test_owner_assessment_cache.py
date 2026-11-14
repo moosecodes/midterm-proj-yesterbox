@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 from cryptography.fernet import Fernet
 
-import gmail_drafts
+import inbox_assessment
 import yesterbox_ai
 from api import account_store, assessment_store, data_export, google_disconnect, jobs
 from api.quota import BudgetExceeded
@@ -30,7 +30,7 @@ def stores(monkeypatch, tmp_path):
     monkeypatch.setenv('YESTERBOX_MULTIUSER', '1')
     monkeypatch.delenv('YESTERBOX_DISABLE_CACHE', raising=False)
     # The unowned legacy cache must never be opened in multi-user mode.
-    monkeypatch.setattr(gmail_drafts, 'AssessmentCache',
+    monkeypatch.setattr(inbox_assessment, 'AssessmentCache',
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError('legacy cache opened')))
 
 
@@ -56,12 +56,12 @@ def _counting(monkeypatch, fail_from=None):
         calls.append(row.name)
         return dict(VALID, summary=f'Summary of {row.name}.')
 
-    monkeypatch.setattr(gmail_drafts, 'assess_email', assess)
+    monkeypatch.setattr(inbox_assessment, 'assess_email', assess)
     return calls
 
 
 def _run(frame, owner):
-    return gmail_drafts.assess_inbox(frame, mailbox_email=MAILBOX, owner_id=owner)
+    return inbox_assessment.assess_inbox(frame, mailbox_email=MAILBOX, owner_id=owner)
 
 
 def test_second_run_only_pays_for_new_or_changed_messages(monkeypatch):
@@ -86,8 +86,8 @@ def test_cache_is_never_shared_between_accounts(monkeypatch):
 
 def test_no_owner_means_no_cache_in_multiuser_mode(monkeypatch):
     calls = _counting(monkeypatch)
-    gmail_drafts.assess_inbox(_frame('one'), mailbox_email=MAILBOX)
-    gmail_drafts.assess_inbox(_frame('one'), mailbox_email=MAILBOX)
+    inbox_assessment.assess_inbox(_frame('one'), mailbox_email=MAILBOX)
+    inbox_assessment.assess_inbox(_frame('one'), mailbox_email=MAILBOX)
     assert calls == ['m0', 'm0']
 
 
