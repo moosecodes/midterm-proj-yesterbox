@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_function(name, namespace):
-    path = ROOT / 'gmail_auth.py'
+    path = ROOT / 'legacy' / 'gmail_auth.py'
     tree = ast.parse(path.read_text(encoding='utf-8'))
     node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
     code = compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), str(path), 'exec')

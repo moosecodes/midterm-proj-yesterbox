@@ -9,10 +9,10 @@ import logging
 import os
 import secrets
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from api.account_store import (
     CredentialDecryptionError, CredentialStoreError,
@@ -72,6 +72,48 @@ def _flow(client_file, redirect_uri, state=None, scopes=None):
     return flow
 
 
+# Reasons a sign-in can stop, as short codes the front end turns into a message.
+# The browser lands on the callback URL, so a bare JSON error page is the wrong
+# place to explain these. Only these fixed codes ever reach the address bar;
+# nothing from Google or from the request is reflected.
+AUTH_ERROR_CODES = frozenset({
+    "cancelled", "expired", "gmail_permissions", "google_unreachable",
+    "no_refresh_token", "failed", "server_error",
+})
+
+
+class SignInRefused(HTTPException):
+    """A sign-in that stops for a reason the user should be told about.
+
+    Raised like any HTTPException (same status and detail, so code that calls
+    the route directly is unchanged); the application turns it into a redirect
+    to the front page with `?auth_error=<code>`.
+    """
+
+    def __init__(self, status_code: int, detail: str, code: str):
+        if code not in AUTH_ERROR_CODES:
+            raise ValueError("unknown sign-in error code")
+        super().__init__(status_code, detail)
+        self.code = code
+
+
+def _url_with_auth_error(url: str, code: str) -> str:
+    parts = urlsplit(url)
+    query = [(k, v) for k, v in parse_qsl(parts.query) if k != "auth_error"]
+    query.append(("auth_error", code))
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def _sign_in_refused_handler(request: Request, exc: SignInRefused):
+    LOG.warning("sign_in_refused status=%s code=%s detail=%s", exc.status_code, exc.code, exc.detail)
+    try:
+        target = _url_with_auth_error(_frontend_redirect_url(), exc.code)
+    except HTTPException:
+        # No valid landing page is configured: fall back to the plain error.
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    return RedirectResponse(target, status_code=303)
+
+
 def _scopes_for_callback(authorization_response):
     """Scopes the token exchange should expect, given what the user granted.
 
@@ -86,10 +128,11 @@ def _scopes_for_callback(authorization_response):
         return list(SCOPES)
     granted = set(values[0].split())
     if not REQUIRED_SCOPES.issubset(granted):
-        raise HTTPException(
+        raise SignInRefused(
             400,
             "Yesterbox needs permission to read your Gmail and save drafts. "
             "Sign in again and leave all Gmail permissions ticked.",
+            "gmail_permissions",
         )
     return [scope for scope in SCOPES if scope not in CALENDAR_SCOPES or scope in granted]
 
@@ -128,15 +171,15 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     frontend_url = _frontend_redirect_url()
     expected_state = request.session.pop("oauth_state", None)
     if not expected_state or not state or not secrets.compare_digest(expected_state, state):
-        raise HTTPException(400, "OAuth state invalid or expired")
+        raise SignInRefused(400, "OAuth state invalid or expired", "expired")
     # The browser cookie alone cannot enforce one-time use across concurrent requests.
     # Consume the hashed state atomically before exchanging the authorization code.
     context = oauth_state_store.consume(state)
     if not context:
-        raise HTTPException(400, "OAuth state expired or already used")
+        raise SignInRefused(400, "OAuth state expired or already used", "expired")
     nonce, verifier = context["nonce"], context["verifier"]
     if error or not code:
-        raise HTTPException(400, "OAuth authorization was not completed")
+        raise SignInRefused(400, "OAuth authorization was not completed", "cancelled")
     client_file, redirect_uri = _configuration()
     authorization_response = str(request.url)
     flow = _flow(client_file, redirect_uri, state=expected_state,
@@ -148,18 +191,18 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         flow.fetch_token(authorization_response=authorization_response)
     except RequestException as exc:
         LOG.warning("oauth_token_exchange_unreachable error_type=%s", type(exc).__name__)
-        raise HTTPException(502, "Google could not be reached. Try signing in again.") from exc
+        raise SignInRefused(502, "Google could not be reached. Try signing in again.", "google_unreachable") from exc
     except (Warning, OAuth2Error) as exc:
         # Scope mismatches and rejected codes: never echo provider text.
         LOG.warning("oauth_token_exchange_failed error_type=%s", type(exc).__name__)
-        raise HTTPException(400, "Google sign-in could not be completed. Try signing in again.") from exc
+        raise SignInRefused(400, "Google sign-in could not be completed. Try signing in again.", "failed") from exc
     credentials = flow.credentials
     if not credentials or not getattr(credentials, "id_token", None):
-        raise HTTPException(400, "Google identity token unavailable")
+        raise SignInRefused(400, "Google identity token unavailable", "failed")
     try:
         claims = _verified_claims(credentials.id_token, credentials.client_id, nonce)
     except Exception as exc:
-        raise HTTPException(401, "Google identity verification failed") from exc
+        raise SignInRefused(401, "Google identity verification failed", "failed") from exc
     user_id = get_or_create_user(claims["sub"])
     # A consent run may omit a previously-issued refresh token. Preserve it
     # only for this *verified same Google user*, not for a different account.
@@ -170,14 +213,15 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         previous_json = load_credentials(user_id)
     except CredentialDecryptionError:
         if not credentials.refresh_token:
-            raise HTTPException(
+            raise SignInRefused(
                 409,
                 "Stored Google connection cannot be decrypted. Restore the original "
                 "encryption key, or revoke Yesterbox access in Google and sign in again.",
+                "server_error",
             )
         previous_json = None
     except CredentialStoreError as exc:
-        raise HTTPException(503, "Google credential storage is not configured correctly") from exc
+        raise SignInRefused(503, "Google credential storage is not configured correctly", "server_error") from exc
 
     if not credentials.refresh_token and previous_json:
         from google.oauth2.credentials import Credentials
@@ -185,21 +229,22 @@ def callback(request: Request, code: str | None = None, state: str | None = None
             previous = Credentials.from_authorized_user_info(json.loads(previous_json))
             credentials.refresh_token = previous.refresh_token
         except (ValueError, KeyError, TypeError) as exc:
-            raise HTTPException(409, "Stored Google connection is invalid; reconnect Google") from exc
+            raise SignInRefused(409, "Stored Google connection is invalid; reconnect Google", "server_error") from exc
 
     # Refuse to replace a stored token with an access-token-only OAuth response.
     # A short-lived access token alone would make the connection appear healthy
     # temporarily but break all background jobs when it expires.
     if not credentials.refresh_token:
-        raise HTTPException(
+        raise SignInRefused(
             409,
             "Google did not issue a refresh token. Revoke Yesterbox's access in "
             "your Google Account settings, then sign in again.",
+            "no_refresh_token",
         )
     try:
         store_credentials(user_id, credentials.to_json())
     except CredentialStoreError as exc:
-        raise HTTPException(503, "Google credential storage is unavailable") from exc
+        raise SignInRefused(503, "Google credential storage is unavailable", "server_error") from exc
     old_sid = request.session.get("sid")
     session_store.revoke(old_sid)
     request.session.clear()
@@ -293,5 +338,6 @@ def install_web_auth(app):
         same_site="lax",
         max_age=3600,
     )
+    app.add_exception_handler(SignInRefused, _sign_in_refused_handler)
     app.include_router(router)
     return True

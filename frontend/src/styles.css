@@ -822,6 +822,14 @@ footer {
 .error-text {
   color: #b5bdc9;
 }
+.login-panel .error-text {
+  margin: 14px 0 0;
+  max-width: 440px;
+  line-height: 1.5;
+}
+.login-panel .outline-button {
+  margin-top: 12px;
+}
 @media (max-width: 1080px) {
   .content {
     padding: 30px;

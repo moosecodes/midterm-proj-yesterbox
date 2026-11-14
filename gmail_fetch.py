@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 from googleapiclient.errors import HttpError
 
-from gmail_auth import get_gmail_service
+from legacy.gmail_auth import get_gmail_service
 
 TZ = ZoneInfo("America/Chicago")
 

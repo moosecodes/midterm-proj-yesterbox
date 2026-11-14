@@ -38,9 +38,9 @@ jobs:
       - name: Lint (correctness rules)
         run: ruff check .
       - name: Verify no email-sending code
-        run: python check_for_sending_code.py
+        run: python legacy/check_for_sending_code.py
       - name: Verify Python syntax
-        run: python -m compileall -q api deploy evaluation tests tools *.py
+        run: python -m compileall -q api deploy evaluation legacy tests tools *.py
       - name: Run full offline regression suite (legacy API mode)
         run: python -m pytest -q
       - name: Run full offline regression suite (multi-user mode)

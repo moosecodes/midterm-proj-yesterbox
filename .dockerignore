@@ -2,6 +2,8 @@
 **
 !api/
 !api/*.py
+!legacy/
+!legacy/*.py
 !*.py
 !requirements.lock
 !frontend/

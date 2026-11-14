@@ -12,7 +12,7 @@ This is an **operator checklist, not an automated deployment authorization**. Re
 - [ ] Playwright Chromium browser suite passes (`npm run test:e2e`) against **mocked** APIs.
 - [ ] `docker build -f deploy/Dockerfile -t yesterbox-release-check .` passes and the API and worker modules import.
 - [ ] `python3 -m tools.release_readiness` reports source files present.
-- [ ] `python3 check_for_sending_code.py` and any other no-send contract checks pass.
+- [ ] `python3 legacy/check_for_sending_code.py` and any other no-send contract checks pass.
 - [ ] The synthetic evaluation datasets validate. Real-run results are recorded in `docs/EVALUATION.md`; rerun both evaluations after any change to prompts, the model or the reply pipeline, and do not present synthetic labels as model performance.
 - [ ] `LICENSE`, `CHANGELOG.md` and the three screenshots in `docs/screenshots/` are present and contain no personal data.
 - [ ] Check that secrets are not in tracked files, GitHub Actions output, screenshots, or the release archive.

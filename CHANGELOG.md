@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.1.2 — friendlier errors and a tidier layout
+
+### Changed
+
+- **Sign-in problems are explained on the login page.** A refused or failed
+  Google sign-in now redirects back to the front page with a fixed error code,
+  and the page shows a plain message instead of raw JSON. Only known codes are
+  understood; nothing from Google or the address is ever displayed.
+- **A server that cannot be reached shows plain wording** and a "Try again"
+  button instead of the raw `Failed to fetch` text.
+- **Long durations on the Metrics page are readable** (`2h 21m`, not `8486.5s`).
+- **`legacy/` holds the single-user code.** `gmail_auth.py` (desktop OAuth, the
+  fallback for the API-key routes) and `check_for_sending_code.py` (the no-send
+  guard) moved there. Production code is unchanged. Run the guard as
+  `python legacy/check_for_sending_code.py`.
+- Removed a stale "not launch-approved" comment from the production compose file.
+
 ## 2.1.1 — sign-in and dependency fixes (deployed 2026-11-14)
 
 ### Fixed

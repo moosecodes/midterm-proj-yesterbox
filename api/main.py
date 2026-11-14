@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Yesterbox API", version="2.1.1")
+app = FastAPI(title="Yesterbox API", version="2.1.2")
 
 from api.security_controls import install_security_controls
 
@@ -45,7 +45,7 @@ def require_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
 
 def gmail_client():
     """Never launch desktop OAuth during a web request."""
-    from gmail_auth import get_gmail_service
+    from legacy.gmail_auth import get_gmail_service
     try:
         return get_gmail_service(interactive=False)
     except (RuntimeError, FileNotFoundError, ValueError) as exc:
@@ -66,7 +66,7 @@ def health():
 @app.get("/api/v1/inbox", response_model=InboxResponse, dependencies=[Depends(require_api_key)])
 def inbox(service=Depends(gmail_client)):
     """Return only minimal inbox metadata; never expose message bodies."""
-    from gmail_auth import get_gmail_profile
+    from legacy.gmail_auth import get_gmail_profile
 
     try:
         account = get_gmail_profile(service)["emailAddress"]
@@ -135,7 +135,7 @@ def assessment_reader(service, owner_id=None):
 
     Never drafts or sends. API response excludes email bodies and raw exceptions.
     """
-    from gmail_auth import get_gmail_profile
+    from legacy.gmail_auth import get_gmail_profile
     from inbox_assessment import assess_inbox
 
     account = get_gmail_profile(service)["emailAddress"]

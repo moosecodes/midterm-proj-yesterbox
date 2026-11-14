@@ -27,9 +27,11 @@ def test_anonymous_session_denied():
 
 
 def test_callback_rejects_missing_state_without_google_access():
+    # The browser is sent back to the app with a reason code, not a JSON page.
     with app_client() as client:
         response = client.get('/auth/callback?code=fake&state=fake')
-        assert response.status_code == 400
+        assert response.status_code == 303
+        assert response.headers['location'].endswith('?auth_error=expired')
 
 
 def test_logout_anonymous_rejected():

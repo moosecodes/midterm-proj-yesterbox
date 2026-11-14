@@ -102,7 +102,7 @@ npm run test:e2e  # requires Playwright Chromium installed
 cd ..
 
 # Supplemental no-send static check
-python3 check_for_sending_code.py
+python3 legacy/check_for_sending_code.py
 
 # Check critical release source files in a COMPLETE checkout
 python3 -m tools.release_readiness

@@ -19,7 +19,7 @@ def function_from(filename, name, namespace):
 
 class AuthInjectionTests(unittest.TestCase):
     def test_auth_module_has_no_import_time_network_calls(self):
-        tree = ast.parse((ROOT / "gmail_auth.py").read_text())
+        tree = ast.parse((ROOT / "legacy" / "gmail_auth.py").read_text())
         self.assertFalse(any(isinstance(n, ast.Assign) and any(isinstance(x, ast.Name) and x.id == "service" for x in n.targets) for n in tree.body))
         self.assertFalse(any(isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) for n in tree.body))
 
@@ -29,7 +29,7 @@ class AuthInjectionTests(unittest.TestCase):
             def from_authorized_user_file(*args):
                 raise AssertionError("No token file should be read")
         with tempfile.TemporaryDirectory() as temp:
-            f = function_from("gmail_auth.py", "authenticate_gmail", {
+            f = function_from("legacy/gmail_auth.py", "authenticate_gmail", {
                 "Path": Path, "DEFAULT_TOKEN_FILE": Path(temp) / "token.json",
                 "DEFAULT_CREDENTIALS_FILE": Path(temp) / "client.json",
                 "Credentials": FakeCredentials, "SCOPES": ["test"]

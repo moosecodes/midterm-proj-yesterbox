@@ -29,6 +29,7 @@ import {
 } from './api'
 
 import { usePageNavigation } from './navigation'
+import { authErrorMessage, CONNECTION_ERROR, withoutAuthError } from './authErrors'
 const time = (s: string) => {
   const d = new Date(s)
   return Number.isNaN(d.valueOf()) ? s : d.toLocaleString()
@@ -70,18 +71,29 @@ function App() {
   const [queueBusy, setQueueBusy] = useState(false)
   const [disconnectBusy, setDisconnectBusy] = useState(false)
   const [exportBusy, setExportBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(() => authErrorMessage(window.location.search))
+  const [connectionLost, setConnectionLost] = useState(false)
+
+  useEffect(() => {
+    // Show a sign-in problem once: drop the code so a reload starts clean.
+    if (new URLSearchParams(window.location.search).has('auth_error'))
+      window.history.replaceState(null, '', withoutAuthError(window.location.href))
+  }, [])
 
   useEffect(() => {
     let active = true
     api
       .me()
       .then((s) => {
-        if (active) setSession(s)
+        if (!active) return
+        setSession(s)
+        setError(null)
       })
       .catch((e) => {
-        if (active && !(e instanceof ApiError && e.status === 401))
-          setError(`Authentication check failed: ${String(e)}`)
+        if (active && !(e instanceof ApiError && e.status === 401)) {
+          setError(CONNECTION_ERROR)
+          setConnectionLost(true)
+        }
       })
       .finally(() => {
         if (active) setAuthLoading(false)
@@ -277,7 +289,16 @@ function App() {
           <div className="login-safe">
             <ShieldCheck size={17} /> Read and assess only. Never sends email.
           </div>
-          {error && <p className="error-text">{error}</p>}
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          {connectionLost && (
+            <button className="outline-button" onClick={() => window.location.reload()}>
+              <RefreshCw size={15} /> Try again
+            </button>
+          )}
         </div>
         <div className="login-art">
           <div className="art-glow" />

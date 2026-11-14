@@ -6,6 +6,7 @@ COPY requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
 # Copy only runtime code; never copy the complete build context.
 COPY api/ ./api/
+COPY legacy/ ./legacy/
 COPY *.py ./
 # Dedicated unprivileged application identity.
 RUN groupadd --gid 10001 yesterbox \

@@ -7,7 +7,7 @@ background worker (multi-user mode).
 
 from assessment_cache import AssessmentCache
 from email_assessment import assess_email
-from gmail_auth import get_gmail_service
+from legacy.gmail_auth import get_gmail_service
 from yesterbox_ai import MODEL
 
 

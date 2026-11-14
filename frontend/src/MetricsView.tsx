@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Activity, RefreshCw } from 'lucide-react'
 import { api, type OperationalMetrics } from './api'
+import { formatDuration } from './format'
 
 const percent = (n: number | null) => (n === null ? '—' : `${(n * 100).toFixed(1)}%`)
-const duration = (n: number | null) => (n === null ? '—' : `${n.toFixed(1)}s`)
 export default function MetricsView() {
   const [data, setData] = useState<OperationalMetrics | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -32,8 +32,8 @@ export default function MetricsView() {
         ['Retried jobs', data.retrying_or_retried.toString()],
         ['Messages assessed', data.total_assessed_messages.toString()],
         ['Message-level failures', data.total_failed_messages.toString()],
-        ['End-to-end median', duration(data.end_to_end_seconds.p50)],
-        ['End-to-end p95', duration(data.end_to_end_seconds.p95)],
+        ['End-to-end median', formatDuration(data.end_to_end_seconds.p50)],
+        ['End-to-end p95', formatDuration(data.end_to_end_seconds.p95)],
       ]
     : []
   return (

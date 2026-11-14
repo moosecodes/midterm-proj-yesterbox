@@ -1,5 +1,5 @@
 """The no-send guard must cover every application module and fail loudly."""
-import check_for_sending_code as guard
+from legacy import check_for_sending_code as guard
 
 
 def test_repository_has_no_sending_calls_and_api_is_scanned():

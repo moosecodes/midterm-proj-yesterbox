@@ -8,13 +8,17 @@ import ast
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 PROHIBITED = {"send", "sendmail", "send_message"}
 
 
 def find_violations(root=ROOT):
     violations = []
-    files = sorted(root.glob("*.py")) + sorted((root / "api").glob("*.py"))
+    files = [
+        path
+        for folder in (root, root / "api", root / "legacy")
+        for path in sorted(folder.glob("*.py"))
+    ]
     for path in files:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):

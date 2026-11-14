@@ -43,7 +43,7 @@ class ApiTests(unittest.TestCase):
             "body": "PRIVATE BODY", "gmail_thread_id": "thread-1",
         }]).set_index("email_id")
         with patch("api.main.inbox_reader", return_value=df) as fetch, patch(
-            "gmail_auth.get_gmail_profile", return_value={"emailAddress": "owner@example.org"}
+            "legacy.gmail_auth.get_gmail_profile", return_value={"emailAddress": "owner@example.org"}
         ):
             response = self.client.get("/api/v1/inbox", headers={"x-api-key": "test-local-key"})
         self.assertEqual(response.status_code, 200)
@@ -53,7 +53,7 @@ class ApiTests(unittest.TestCase):
 
     def test_inbox_failure_hides_upstream_details(self):
         app.dependency_overrides[gmail_client] = lambda: object()
-        with patch("gmail_auth.get_gmail_profile", side_effect=Exception("SECRET TOKEN")):
+        with patch("legacy.gmail_auth.get_gmail_profile", side_effect=Exception("SECRET TOKEN")):
             response = self.client.get("/api/v1/inbox", headers={"x-api-key": "test-local-key"})
         self.assertEqual(response.status_code, 502)
         self.assertNotIn("SECRET TOKEN", response.text)
