@@ -1,9 +1,7 @@
 export type Session = {
   authenticated: boolean
   user_id: string
-  account_deletion_enabled?: boolean
 }
-export type DeletionRequested = { pending_operator_approval: true }
 export type DisconnectResult = {
   connected: false
   google_revocation: 'confirmed' | 'unverified' | 'not_applicable'
@@ -242,15 +240,6 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
       body: JSON.stringify({ confirm: 'DISCONNECT' }),
-    })
-  },
-  async requestAccountDeletion(confirmation: string): Promise<DeletionRequested> {
-    if (confirmation !== 'DELETE MY ACCOUNT') throw new Error('Type DELETE MY ACCOUNT to confirm')
-    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
-    return request<DeletionRequested>('/api/v2/account/delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
-      body: JSON.stringify({ confirm: confirmation }),
     })
   },
   async logout(): Promise<void> {

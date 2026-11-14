@@ -15,7 +15,6 @@ import {
   Activity,
   Unplug,
   Download,
-  Trash2,
 } from 'lucide-react'
 import InboxView from './InboxView'
 import ReviewQueue from './ReviewQueue'
@@ -68,10 +67,6 @@ function App() {
   const [queueBusy, setQueueBusy] = useState(false)
   const [disconnectBusy, setDisconnectBusy] = useState(false)
   const [exportBusy, setExportBusy] = useState(false)
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
-  const [deleteConfirmation, setDeleteConfirmation] = useState('')
-  const [deleteBusy, setDeleteBusy] = useState(false)
-  const [deletionPending, setDeletionPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -235,52 +230,6 @@ function App() {
     }
   }
 
-  async function requestDeletion() {
-    if (
-      !session?.account_deletion_enabled ||
-      deleteConfirmation !== 'DELETE MY ACCOUNT' ||
-      deleteBusy
-    )
-      return
-    setDeleteBusy(true)
-    setError(null)
-    try {
-      const result = await api.requestAccountDeletion(deleteConfirmation)
-      if (!result.pending_operator_approval)
-        throw new Error('Unexpected deletion response; contact support')
-      setDeleteDialogOpen(false)
-      setDeleteConfirmation('')
-      setSession(null)
-      setInbox(null)
-      setJobs([])
-      setSelectedJob(null)
-      setDeletionPending(true)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to request account deletion')
-      setDeleteDialogOpen(false)
-      setDeleteConfirmation('')
-    } finally {
-      setDeleteBusy(false)
-    }
-  }
-
-  if (deletionPending)
-    return (
-      <main className="center-screen" role="status">
-        <div className="login-panel">
-          <ShieldCheck size={30} />
-          <h1>Deletion request received</h1>
-          <p>
-            Your Yesterbox access is disabled. Account data has not yet been permanently deleted: an
-            operator must complete independent checkpoint approval and cleanup.
-          </p>
-          <p>
-            Contact the project operator for status. Gmail messages and drafts stored at Google are
-            not deleted by Yesterbox.
-          </p>
-        </div>
-      </main>
-    )
   if (authLoading)
     return (
       <div className="center-screen">
@@ -331,53 +280,6 @@ function App() {
 
   return (
     <div className="app-shell">
-      {deleteDialogOpen && (
-        <div className="account-delete-backdrop" role="presentation">
-          <section
-            className="account-delete-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-title"
-          >
-            <h2 id="delete-title">Request account deletion</h2>
-            <p>
-              This immediately disables Yesterbox access, but permanent cleanup happens later after
-              operator approval and verification. Gmail messages and Gmail drafts stored at Google
-              are not deleted.
-            </p>
-            <label htmlFor="delete-confirm">
-              Type <strong>DELETE MY ACCOUNT</strong> to continue
-            </label>
-            <input
-              id="delete-confirm"
-              autoFocus
-              autoComplete="off"
-              value={deleteConfirmation}
-              onChange={(e) => setDeleteConfirmation(e.target.value)}
-              disabled={deleteBusy}
-            />
-            <div className="account-delete-actions">
-              <button
-                className="outline-button"
-                onClick={() => {
-                  setDeleteDialogOpen(false)
-                  setDeleteConfirmation('')
-                }}
-                disabled={deleteBusy}
-              >
-                Cancel
-              </button>
-              <button
-                className="primary-button"
-                onClick={() => void requestDeletion()}
-                disabled={deleteBusy || deleteConfirmation !== 'DELETE MY ACCOUNT'}
-              >
-                {deleteBusy ? 'Submitting…' : 'Disable account and request deletion'}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">
@@ -427,23 +329,7 @@ function App() {
             <Unplug size={17} />
             {disconnectBusy ? 'Disconnecting…' : 'Disconnect Google'}
           </button>
-          {session.account_deletion_enabled && (
-            <button
-              className="logout"
-              disabled={deleteBusy || exportBusy || disconnectBusy}
-              onClick={() => {
-                setDeleteConfirmation('')
-                setDeleteDialogOpen(true)
-              }}
-            >
-              <Trash2 size={17} /> Request account deletion
-            </button>
-          )}
-          <button
-            className="logout"
-            disabled={deleteBusy || disconnectBusy}
-            onClick={() => void logout()}
-          >
+          <button className="logout" disabled={disconnectBusy} onClick={() => void logout()}>
             <LogOut size={17} /> Sign out
           </button>
         </div>

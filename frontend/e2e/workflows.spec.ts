@@ -58,7 +58,6 @@ type WorkingReply = {
 
 type MockOptions = {
   authenticated?: boolean
-  deletionEnabled?: boolean
   preview?: (messageId: string, route: Route) => Promise<void>
   save?: (messageId: string, body: string, route: Route) => Promise<void>
 }
@@ -88,22 +87,12 @@ async function mockBackend(page: Page, options: MockOptions = {}) {
           : {
               authenticated: true,
               user_id: 'test-user',
-              account_deletion_enabled: options.deletionEnabled === true,
             },
         options.authenticated === false ? 401 : 200,
       )
     }
     if (path === '/auth/csrf' && method === 'GET')
       return respond(route, { csrf_token: 'offline-csrf-token' })
-    if (path === '/api/v2/account/delete' && method === 'POST') {
-      if (!options.deletionEnabled)
-        return respond(route, { detail: 'Account deletion is disabled' }, 503)
-      if (request.headers()['x-csrf-token'] !== 'offline-csrf-token')
-        throw new Error('Deletion request lacks CSRF token')
-      if (payload().confirm !== 'DELETE MY ACCOUNT')
-        return respond(route, { detail: 'Invalid confirmation' }, 422)
-      return respond(route, { pending_operator_approval: true }, 202)
-    }
     if (path === '/api/v2/inbox' && method === 'GET')
       return respond(route, { account: 'demo@example.test', count: 2, messages: MESSAGES })
     if (path === '/api/v2/jobs' && method === 'GET') return respond(route, { jobs })
@@ -385,32 +374,5 @@ test('cancelled approval makes no save; confirmed approval saves exactly one uns
   releaseSave?.()
   await expect(page.getByText('Saved to Gmail Drafts; not sent')).toBeVisible()
   expect(mock.saveRequests).toHaveLength(1)
-  expect(mock.unexpected).toEqual([])
-})
-
-test('deletion option stays hidden when the production feature flag is off', async ({ page }) => {
-  const mock = await mockBackend(page, { deletionEnabled: false })
-  await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'A clearer way to start.' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Request account deletion' })).toHaveCount(0)
-  expect(mock.unexpected).toEqual([])
-})
-
-test('enabled deletion uses typed confirmation and reports pending approval, not completion', async ({
-  page,
-}) => {
-  const mock = await mockBackend(page, { deletionEnabled: true })
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Request account deletion' }).click()
-  const dialog = page.getByRole('dialog', { name: 'Request account deletion' })
-  await expect(dialog).toBeVisible()
-  const submit = dialog.getByRole('button', { name: 'Disable account and request deletion' })
-  await expect(submit).toBeDisabled()
-  await dialog.getByLabel(/Type DELETE MY ACCOUNT/).fill('DELETE MY ACCOUNT')
-  await expect(submit).toBeEnabled()
-  await submit.click()
-  await expect(page.getByRole('heading', { name: 'Deletion request received' })).toBeVisible()
-  await expect(page.getByText(/not yet been permanently deleted/)).toBeVisible()
-  await expect(page.getByRole('link', { name: /Continue with Google/ })).toHaveCount(0)
   expect(mock.unexpected).toEqual([])
 })
