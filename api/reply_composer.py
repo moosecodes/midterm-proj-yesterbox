@@ -4,6 +4,7 @@ No Gmail operations or draft writes.
 """
 
 import json
+import re
 
 from api.reply_planning import ReplyPlan
 from api.reply_quality import validate_reply_quality
@@ -259,6 +260,48 @@ Do not copy or refer to the previous response. Return JSON only.
 """
 
 
+_KNOWN_REPLY_FIELDS = frozenset(
+    {"greeting", "answers", "closing", "request_id", "text", "placeholder"}
+)
+_FINISH_REASONS = frozenset(
+    {"stop", "length", "content_filter", "tool_calls", "function_call"}
+)
+
+
+def _safe_finish_reason(response) -> str:
+    """Finish reason from a fixed vocabulary; never free text."""
+    try:
+        reason = response.choices[0].finish_reason
+    except (AttributeError, IndexError, TypeError):
+        return "none"
+    return reason if reason in _FINISH_REASONS else "other"
+
+
+def _safe_validation_problems(exc) -> list[str]:
+    """Describe why structured output was rejected without its content.
+
+    Each entry is `<field path>:<pydantic error type>`. Field names outside
+    the schema are model-written text, so they are reported as `<extra>`.
+    Values, messages and the response itself are never included.
+    """
+    errors = getattr(exc, "errors", None)
+    if not callable(errors):
+        return ["empty_response"]
+    problems = []
+    for error in errors(include_url=False, include_input=False,
+                        include_context=False)[:10]:
+        path = ".".join(
+            str(part) if isinstance(part, int) or part in _KNOWN_REPLY_FIELDS
+            else "<extra>"
+            for part in error.get("loc", ())
+        )
+        kind = str(error.get("type", "unknown"))
+        if not re.fullmatch(r"[a-z_]{1,40}", kind):
+            kind = "unknown"
+        problems.append(f"{path or '<root>'}:{kind}")
+    return problems
+
+
 def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
     """Generate, verify, and render a structured email reply.
 
@@ -327,7 +370,11 @@ def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
             import logging
 
             logging.getLogger("yesterbox.reply_composer").warning(
-                "structured_output_validation_failed attempt=%d", attempt + 1
+                "structured_output_validation_failed attempt=%d "
+                "finish_reason=%s problems=%s",
+                attempt + 1,
+                _safe_finish_reason(response),
+                _safe_validation_problems(exc),
             )
             if attempt == 1:
                 raise ValueError(
