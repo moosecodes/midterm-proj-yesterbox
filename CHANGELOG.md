@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.1 — sign-in and dependency fixes (not yet deployed)
+## 2.1.1 — sign-in and dependency fixes (deployed 2026-11-14)
 
 ### Fixed
 

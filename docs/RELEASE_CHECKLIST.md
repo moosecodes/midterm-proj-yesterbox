@@ -56,4 +56,16 @@ Release 2.1.0, 2026-11-14. Times are UTC.
 | Live Gmail drafts-only smoke test | Operator-reported pass on 2026-11-14 with a designated test account: sign-in with the new Calendar consent, assessment, reply preview, edit and reload, regenerate, Gmail draft create and update without sending, Calendar availability check, account export. Google disconnect was not run on the production account. |
 | Release decision and operator | Released by the project owner on 2026-11-14 after the checks above. |
 
-Not done for this release: a rehearsed rollback, an independent full restore, a load or penetration test, and verification of the Gmail scopes with Google (the app is in Testing mode with four listed test users).
+### Release 2.1.1, 2026-11-14
+
+Sign-in and dependency fixes only; no database or configuration changes. Times are UTC.
+
+| Item | Record |
+| --- | --- |
+| Release commit / tag | `v2.1.1` at `6246772` |
+| Python + frontend + browser CI | GitHub Actions on `6246772`: CI run 43620436426 and Browser E2E run 43620436483, both passed. |
+| Deploy | `deploy/deploy-production.sh --dry-run` passed, then the real run. Afterwards the API container reported version 2.1.1, `/health` returned ok, and the api and worker logs showed no errors. The edge container was not recreated because its image did not change. |
+| Backup and rollback evidence | Backup taken the same day, about 15 minutes before the deploy, on 2.1.0 code: `yesterbox-backup-20261114T171728296137Z` (8 databases, encrypted, uploaded, download-integrity verified, services restored). The running 2.1.0 images were tagged `rollback-a141a7e`. The rollback was not rehearsed. |
+| Live partial-consent sign-in test | Not yet run: sign in with the Calendar permission unticked and confirm the app opens; then with a Gmail permission unticked and confirm sign-in is refused with a message. Record the result here. |
+
+Not done for 2.1.0 or 2.1.1: a rehearsed rollback, an independent full restore, a load or penetration test, and verification of the Gmail scopes with Google (the app is in Testing mode with four listed test users).
