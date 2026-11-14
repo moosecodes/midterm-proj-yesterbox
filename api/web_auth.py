@@ -5,9 +5,11 @@ Legacy API-key routes are disabled whenever this module is installed.
 The signed cookie contains only opaque session and OAuth state references.
 """
 import json
+import logging
 import os
 import secrets
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -20,6 +22,7 @@ from api import session_store, oauth_state_store
 
 from api.calendar_scopes import CALENDAR_SCOPES
 
+LOG = logging.getLogger("yesterbox.web_auth")
 router = APIRouter(prefix="/auth", tags=["web-auth"])
 SCOPES = [
     "openid",
@@ -29,6 +32,14 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.compose",
     *CALENDAR_SCOPES,
 ]
+# Google lets a user untick individual permissions. Gmail access is what the
+# application is for, so sign-in is refused without it. Calendar is optional:
+# without it, only the availability check is unavailable.
+REQUIRED_SCOPES = frozenset({
+    "openid",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+})
 
 
 def _frontend_redirect_url():
@@ -52,11 +63,35 @@ def _configuration():
     return client_file, redirect_uri
 
 
-def _flow(client_file, redirect_uri, state=None):
+def _flow(client_file, redirect_uri, state=None, scopes=None):
     # Lazy import: existing CLI and API routes remain usable without this module.
     from google_auth_oauthlib.flow import Flow
-    flow = Flow.from_client_secrets_file(client_file, scopes=SCOPES, redirect_uri=redirect_uri, state=state)
+    flow = Flow.from_client_secrets_file(
+        client_file, scopes=SCOPES if scopes is None else scopes,
+        redirect_uri=redirect_uri, state=state)
     return flow
+
+
+def _scopes_for_callback(authorization_response):
+    """Scopes the token exchange should expect, given what the user granted.
+
+    Google reports the granted scopes on the redirect. The OAuth library raises
+    an error when the token's scopes differ from the ones the flow expects, so
+    a user who unticked an optional permission must be expected to receive
+    fewer scopes. A missing required permission is refused with a clear message.
+    No `scope` parameter means nothing was reported: expect everything.
+    """
+    values = parse_qs(urlsplit(authorization_response).query).get("scope")
+    if not values:
+        return list(SCOPES)
+    granted = set(values[0].split())
+    if not REQUIRED_SCOPES.issubset(granted):
+        raise HTTPException(
+            400,
+            "Yesterbox needs permission to read your Gmail and save drafts. "
+            "Sign in again and leave all Gmail permissions ticked.",
+        )
+    return [scope for scope in SCOPES if scope not in CALENDAR_SCOPES or scope in granted]
 
 
 def _verified_claims(token, client_id, nonce):
@@ -103,9 +138,21 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     if error or not code:
         raise HTTPException(400, "OAuth authorization was not completed")
     client_file, redirect_uri = _configuration()
-    flow = _flow(client_file, redirect_uri, state=expected_state)
+    authorization_response = str(request.url)
+    flow = _flow(client_file, redirect_uri, state=expected_state,
+                 scopes=_scopes_for_callback(authorization_response))
     flow.code_verifier = verifier
-    flow.fetch_token(authorization_response=str(request.url))
+    from oauthlib.oauth2 import OAuth2Error
+    from requests.exceptions import RequestException
+    try:
+        flow.fetch_token(authorization_response=authorization_response)
+    except RequestException as exc:
+        LOG.warning("oauth_token_exchange_unreachable error_type=%s", type(exc).__name__)
+        raise HTTPException(502, "Google could not be reached. Try signing in again.") from exc
+    except (Warning, OAuth2Error) as exc:
+        # Scope mismatches and rejected codes: never echo provider text.
+        LOG.warning("oauth_token_exchange_failed error_type=%s", type(exc).__name__)
+        raise HTTPException(400, "Google sign-in could not be completed. Try signing in again.") from exc
     credentials = flow.credentials
     if not credentials or not getattr(credentials, "id_token", None):
         raise HTTPException(400, "Google identity token unavailable")
