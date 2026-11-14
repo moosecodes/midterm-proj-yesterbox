@@ -17,6 +17,7 @@ REQUIRED = (
     'deploy/Dockerfile', 'deploy/Dockerfile.edge', 'deploy/Caddyfile',
     'deploy/compose.production.yaml', 'deploy/deploy-production.sh',
     'evaluation/evaluate.py', 'evaluation/portfolio_synthetic_gold.jsonl',
+    'evaluation/reply_eval.py', 'evaluation/reply_gold.jsonl', 'docs/EVALUATION.md',
     'docs/RELEASE_CHECKLIST.md',
 )
 

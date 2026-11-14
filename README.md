@@ -111,23 +111,14 @@ The [CI workflow](.github/workflows/ci.yml) runs Python regressions, React tests
 
 ## Reproducible AI evaluation
 
-The repository includes a small **fictional 12-message gold dataset** in `evaluation/portfolio_synthetic_gold.jsonl`. It is a test input, **not a reported model performance score**. The benchmark CLI defaults to a no-cost dry run:
+Both AI stages have an offline-first evaluation on synthetic emails: triage (26 cases) and the reply-drafting pipeline (16 cases, including prompt-injection and "do not invent this" checks). Both default to a no-cost dry run; a live run needs `--allow-paid` and a spending cap.
 
 ```bash
-python3 -m evaluation.benchmark_phase25 --gold evaluation/portfolio_synthetic_gold.jsonl --max-cases 12
+python3 -m evaluation.benchmark_phase25      # triage: dry run, prints worst-case cost
+python3 -m evaluation.reply_eval             # reply drafting: dry run, prints worst-case cost
 ```
 
-To measure actual OpenAI performance, use a private labeled benchmark large enough for the release decision, review model pricing, then explicitly allow paid calls and write outputs to an ignored private directory (using fresh names each run). Example:
-
-```bash
-python3 -m evaluation.benchmark_phase25 \
-  --gold evaluation/portfolio_synthetic_gold.jsonl \
-  --max-cases 12 --allow-paid --max-spend-usd 1 \
-  --out .yesterbox_cache/portfolio_predictions.jsonl \
-  --report .yesterbox_cache/portfolio_report.json
-```
-
-**Do not publish a score until the real model run has completed** and a reviewer has checked factual grounding. The cost envelope in the CLI is an estimate, not a billing guarantee; pricing should be reviewed before use.
+Commands for the paid runs, what each check means, the limits of these numbers and the recorded results are in [docs/EVALUATION.md](docs/EVALUATION.md). **No score is published until a real run has completed** and the replies have been read.
 
 ## Deployment and honest release status
 

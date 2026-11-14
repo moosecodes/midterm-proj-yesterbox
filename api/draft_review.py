@@ -247,15 +247,11 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
     # protect the non-idempotent Gmail drafts.create operation.
     # Do not import the legacy CLI Gmail singleton. Only the AI helper is used.
     try:
-        from api.reply_request_extractor import extract_reply_requests
+        from api.reply_request_extractor import extract_reply_requests, format_email_for_reply
         from api.reply_composer import compose_structured_reply
         from api.usage import usage_scope
 
-        email_text = (
-            f"Subject: {context['subject'][:300]}\n"
-            f"From: {context['to']}\n"
-            f"Original email:\n{context['body']}"
-        )
+        email_text = format_email_for_reply(context['subject'], context['to'], context['body'])
 
         # All three AI calls must share the account's draft-preview usage scope.
         # This endpoint generates a preview only; it never writes to Gmail.

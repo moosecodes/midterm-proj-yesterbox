@@ -1,0 +1,7 @@
+{
+  "min_completion_rate": 0.85,
+  "min_request_recall": 0.85,
+  "min_status_accuracy": 0.9,
+  "max_forbidden_violations": 0,
+  "max_over_extraction_cases": 1
+}
