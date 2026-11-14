@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local, offline-first release gate. Does not deploy or enable account deletion.
+# Local, offline-first release gate. Does not deploy anything.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,8 +31,7 @@ echo '[4/6] Running locked frontend tests and production build'
 
 echo '[5/6] Building production API image and checking imports'
 docker build -f deploy/Dockerfile -t yesterbox-release-check .
-docker run --rm --entrypoint python yesterbox-release-check -c \
-  "import boto3, tools.deletion_registry, tools.offsite_deletion_registry, tools.offline_deletion_checkpoint, tools.deletion_approval; print('API runtime imports: PASS')"
+docker run --rm -e OPENAI_API_KEY=sk-image-check-placeholder --entrypoint python yesterbox-release-check -c "import api.main, api.worker_monitor; print('API runtime imports: PASS')"
 
 echo '[6/6] Checking local diff formatting'
 git diff --check

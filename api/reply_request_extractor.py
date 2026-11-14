@@ -71,6 +71,19 @@ Do not copy or refer to your previous output. Return JSON only.
 """
 
 
+def format_email_for_reply(subject: str, sender: str, body: str) -> str:
+    """The exact text every reply-pipeline stage is shown for one email.
+
+    Shared by the preview endpoint and the offline evaluation so that what is
+    measured is what users get.
+    """
+    return (
+        f"Subject: {subject[:300]}\n"
+        f"From: {sender}\n"
+        f"Original email:\n{body}"
+    )
+
+
 def extract_reply_requests(email_text: str) -> ReplyPlan:
     """Analyze requests using AI; no Gmail access or draft writes."""
     if not isinstance(email_text, str) or not email_text.strip():

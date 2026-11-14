@@ -1,7 +1,6 @@
 """Offline tests; do not access Gmail or OpenAI."""
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from api.main import app

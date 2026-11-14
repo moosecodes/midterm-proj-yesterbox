@@ -56,12 +56,6 @@ def _init(db):
 
 
 def _reserve(owner_id, cost, daily, monthly):
-    from api.account_store import account_write_scope
-    with account_write_scope(owner_id):
-        return _reserve_locked(owner_id, cost, daily, monthly)
-
-
-def _reserve_locked(owner_id, cost, daily, monthly):
     path = Path(os.getenv('YESTERBOX_USAGE_DB', str(usage._DB_DEFAULT)))
     path.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -117,10 +111,15 @@ def completion(client, *, model, messages, max_tokens, **kwargs):
     """
     if not isinstance(max_tokens, int) or not 1 <= max_tokens <= 4096:
         raise BudgetConfigurationError('Invalid model output ceiling')
+    # `max_tokens` here is Yesterbox's own output ceiling (it sizes the budget
+    # reservation). The parameter actually sent depends on the model family.
+    from yesterbox_model import request_options
+    options = request_options(
+        model, max_output_tokens=max_tokens, temperature=kwargs.pop('temperature', 0))
     scope = usage._SCOPE.get()
     settings = _settings(model) if scope is not None else None
     if settings is None:
-        response = client.chat.completions.create(model=model, messages=messages, max_tokens=max_tokens, **kwargs)
+        response = client.chat.completions.create(model=model, messages=messages, **options, **kwargs)
         usage.record_response(response)
         return response
     daily, monthly, pin, pout = settings
@@ -137,7 +136,7 @@ def completion(client, *, model, messages, max_tokens, **kwargs):
         # reliably if the first request succeeds remotely but times out locally.
         safe_client = client.with_options(max_retries=0)
         response = safe_client.chat.completions.create(
-            model=model, messages=messages, max_tokens=max_tokens, **kwargs)
+            model=model, messages=messages, **options, **kwargs)
     except BaseException:
         _finish(ident, confirmed=False)
         raise

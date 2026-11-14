@@ -106,6 +106,11 @@ def build_account_export(user_id: str) -> bytes:
             for job in jobs:
                 raw = job.pop('result_json')
                 job['result'] = json.loads(raw) if raw is not None else None
+            cached = _owned(con, 'assessment_cache', ('payload', 'created_utc'), user_id)
+            cached_assessments = [
+                {'created_utc': row['created_utc'], 'assessment': json.loads(row['payload'])}
+                for row in cached
+            ]
 
         with _read_only_db('YESTERBOX_DRAFT_LEDGER_DB', LEDGER_PATH) as con:
             approvals = _owned(con, 'draft_message_approvals', (
@@ -148,6 +153,7 @@ def build_account_export(user_id: str) -> bytes:
             'exported_at': datetime.now(timezone.utc).isoformat(),
             'account': account,
             'assessment_jobs': jobs,
+            'cached_assessments': cached_assessments,
             'gmail_draft_approvals': approvals,
             'legacy_gmail_draft_approvals': legacy_approvals,
             'working_replies': working_replies,

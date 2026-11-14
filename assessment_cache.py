@@ -17,7 +17,8 @@ from zoneinfo import ZoneInfo
 from email_assessment import validate_assessment
 
 
-CACHE_VERSION = "unified-assessment-prompt-2026-11-03-v2"
+# Bump whenever the prompt or the text shown to the model changes.
+CACHE_VERSION = "unified-assessment-prompt-2026-11-12-v3"
 DEFAULT_PATH = Path(__file__).resolve().parent / ".yesterbox_cache" / "assessments.sqlite3"
 LOCAL_TZ = ZoneInfo("America/Chicago")
 
@@ -48,9 +49,12 @@ def assessment_cache_key(message_id, row, mailbox, model, *, day=None, version=C
 class AssessmentCache:
     """SQLite backed, validated cache. Instantiate once per run; close afterward."""
 
-    def __init__(self, mailbox, path=DEFAULT_PATH, *, day=None, model="gpt-4o-mini"):
+    def __init__(self, mailbox, path=DEFAULT_PATH, *, day=None, model=None):
         self.mailbox = mailbox
         self.day = day or datetime.now(LOCAL_TZ).date().isoformat()
+        if model is None:
+            from yesterbox_model import configured_model
+            model = configured_model()
         self.model = model
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

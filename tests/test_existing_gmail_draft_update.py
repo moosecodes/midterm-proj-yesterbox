@@ -108,3 +108,25 @@ def test_stale_revision_blocks_gmail_write(monkeypatch):
             SimpleNamespace(),'u1')
     assert error.value.status_code == 409
     assert gmail.updated == 0
+
+
+class RejectedOperation:
+    def execute(self, **kw):
+        from googleapiclient.errors import HttpError
+        assert kw['num_retries'] == 0
+        raise HttpError(SimpleNamespace(status=403, reason='Forbidden'), b'{"error": "private"}')
+
+
+def test_definitely_rejected_update_keeps_existing_draft_record(monkeypatch):
+    gmail=Gmail()
+    monkeypatch.setattr(gmail, 'update', lambda **kw: RejectedOperation())
+    monkeypatch.setattr(dr,'user_gmail_service',lambda user: gmail)
+    revision=seed()
+    request=dr.SaveRequest(message_id='1234567890abcdef',body='REPLY',approved=True,revision=revision)
+    with pytest.raises(HTTPException) as error:
+        dr.update_saved_draft(request,SimpleNamespace(),'u1')
+    assert error.value.status_code == 502
+    assert 'unchanged' in error.value.detail and 'private' not in error.value.detail
+    # Gmail refused outright, so the existing draft is intact and not locked.
+    record = dr.draft_ledger.get('u1','thread-1')
+    assert record['status'] == 'saved' and record['draft_id'] == 'draft-1'

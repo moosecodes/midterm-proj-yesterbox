@@ -1,10 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, ArrowLeft, CheckCircle2, Clock3, Mail, RefreshCw, ShieldCheck, Save, Sparkles } from 'lucide-react'
-import { api, type Assessment, type DraftApproval, type GmailDraft, type Message, type MessageDetail } from './api'
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  Clock3,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+  Save,
+  Sparkles,
+} from 'lucide-react'
+import {
+  api,
+  type Assessment,
+  type DraftApproval,
+  type GmailDraft,
+  type Message,
+  type MessageDetail,
+} from './api'
 import { assessmentCoverage, getPriorityTotals, reviewQueue } from './review'
 import { createDraftSafety } from './draftSafety'
+import CalendarAvailability from './CalendarAvailability'
 
-export default function ReviewQueue({ messages, assessments, assessmentDate, onInbox }: {
+export default function ReviewQueue({
+  messages,
+  assessments,
+  assessmentDate,
+  onInbox,
+}: {
   messages: Message[]
   assessments: Assessment[]
   assessmentDate: string | null
@@ -46,23 +69,39 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
   const [draftsLoading, setDraftsLoading] = useState(false)
   const [draftsError, setDraftsError] = useState<string | null>(null)
   const [draftsPartial, setDraftsPartial] = useState(false)
+  const [resolving, setResolving] = useState(false)
+  const [resolveNote, setResolveNote] = useState<string | null>(null)
   async function refreshDrafts() {
-    setDraftsLoading(true); setDraftsError(null)
+    setDraftsLoading(true)
+    setDraftsError(null)
     try {
       const [history, existing] = await Promise.all([api.draftHistory(), api.gmailDrafts()])
-      setApprovals(history.approvals); setGmailDrafts(existing.drafts); setDraftsPartial(existing.next_page_available)
-    } catch (err) { setDraftsError(err instanceof Error ? err.message : 'Unable to load draft status') }
-    finally { setDraftsLoading(false) }
+      setApprovals(history.approvals)
+      setGmailDrafts(existing.drafts)
+      setDraftsPartial(existing.next_page_available)
+    } catch (err) {
+      setDraftsError(err instanceof Error ? err.message : 'Unable to load draft status')
+    } finally {
+      setDraftsLoading(false)
+    }
   }
-  useEffect(() => { void refreshDrafts() }, [])
-  const selectedItem = queue.find(item => item.message.message_id === selected)
-  const approval = approvals.find(item => item.message_id === selected)
   useEffect(() => {
-    if (selected && !queue.some(item => item.message.message_id === selected)) chooseMessage(null)
+    void refreshDrafts()
+  }, [])
+  const selectedItem = queue.find((item) => item.message.message_id === selected)
+  const approval = approvals.find((item) => item.message_id === selected)
+  useEffect(() => {
+    if (selected && !queue.some((item) => item.message.message_id === selected)) chooseMessage(null)
+    // chooseMessage only calls state setters and is recreated every render;
+    // listing it would re-run this effect on each render for no change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue, selected])
   useEffect(() => {
     if (!selected) {
-      setDetail(null); setError(null); setReply(''); setRevision(null)
+      setDetail(null)
+      setError(null)
+      setReply('')
+      setRevision(null)
       lastStoredTextRef.current = ''
       return
     }
@@ -70,71 +109,132 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
     const selectedId = selected
     const epoch = generationEpochRef.current
     setSavingLocal(false)
-    setLoading(true); setDetail(null); setError(null); setLocalError(null)
-    setReply(''); setRevision(null); lastStoredTextRef.current = ''
-    setDraftTo(''); setDraftSubject(''); setSaved(false); setStaleConversation(false)
-    api.message(selectedId).then(value => { if (alive) setDetail(value) }).catch(err => {
-      if (alive) setError(err instanceof Error ? err.message : 'Unable to load email')
-    }).finally(() => { if (alive) setLoading(false) })
-    api.localDraft(selectedId).then(draft => {
-      if (!alive || !draft || epoch !== generationEpochRef.current || draft.message_id !== selectedId) return
-      setReply(draft.body); setDraftTo(draft.to); setDraftSubject(draft.subject)
-      setStaleConversation(draft.stale_conversation); setRevision(draft.revision)
-      setSaved(draft.synced); lastStoredTextRef.current = draft.body
-    }).catch(err => {
-      if (alive) setLocalError(err instanceof Error ? err.message : 'Unable to restore saved working reply')
-    })
-    return () => { alive = false }
+    setLoading(true)
+    setDetail(null)
+    setError(null)
+    setLocalError(null)
+    setReply('')
+    setRevision(null)
+    lastStoredTextRef.current = ''
+    setDraftTo('')
+    setDraftSubject('')
+    setSaved(false)
+    setStaleConversation(false)
+    setResolveNote(null)
+    api
+      .message(selectedId)
+      .then((value) => {
+        if (alive) setDetail(value)
+      })
+      .catch((err) => {
+        if (alive) setError(err instanceof Error ? err.message : 'Unable to load email')
+      })
+      .finally(() => {
+        if (alive) setLoading(false)
+      })
+    api
+      .localDraft(selectedId)
+      .then((draft) => {
+        if (
+          !alive ||
+          !draft ||
+          epoch !== generationEpochRef.current ||
+          draft.message_id !== selectedId
+        )
+          return
+        setReply(draft.body)
+        setDraftTo(draft.to)
+        setDraftSubject(draft.subject)
+        setStaleConversation(draft.stale_conversation)
+        setRevision(draft.revision)
+        setSaved(draft.synced)
+        lastStoredTextRef.current = draft.body
+      })
+      .catch((err) => {
+        if (alive)
+          setLocalError(
+            err instanceof Error ? err.message : 'Unable to restore saved working reply',
+          )
+      })
+    return () => {
+      alive = false
+    }
   }, [selected])
 
   // Debounced encrypted server-side autosave; revisions stop late requests
   // from overwriting a newer AI generation or an edit from another tab.
   useEffect(() => {
-    if (!selected || revision === null || savingLocal || generating || saving
-        || reply === lastStoredTextRef.current) return
+    if (
+      !selected ||
+      revision === null ||
+      savingLocal ||
+      generating ||
+      saving ||
+      reply === lastStoredTextRef.current
+    )
+      return
     const messageId = selected
     const body = reply
     const expected = revision
     const timer = window.setTimeout(() => {
-      setSavingLocal(true); setLocalError(null)
-      void api.editLocalDraft(messageId, body, expected).then(result => {
-        if (!draftSafetyRef.current.isSelected(messageId)) return
-        lastStoredTextRef.current = body
-        setRevision(result.revision)
-      }).catch(err => {
-        if (draftSafetyRef.current.isSelected(messageId))
-          setLocalError(err instanceof Error ? err.message : 'Unable to save working reply')
-      }).finally(() => {
-        if (draftSafetyRef.current.isSelected(messageId)) setSavingLocal(false)
-      })
+      setSavingLocal(true)
+      setLocalError(null)
+      void api
+        .editLocalDraft(messageId, body, expected)
+        .then((result) => {
+          if (!draftSafetyRef.current.isSelected(messageId)) return
+          lastStoredTextRef.current = body
+          setRevision(result.revision)
+        })
+        .catch((err) => {
+          if (draftSafetyRef.current.isSelected(messageId))
+            setLocalError(err instanceof Error ? err.message : 'Unable to save working reply')
+        })
+        .finally(() => {
+          if (draftSafetyRef.current.isSelected(messageId)) setSavingLocal(false)
+        })
     }, 600)
     return () => window.clearTimeout(timer)
   }, [selected, reply, revision, savingLocal, generating, saving])
 
   useEffect(() => {
     if (revision === null || (!savingLocal && reply === lastStoredTextRef.current)) return
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [reply, revision, savingLocal])
 
   async function generateReply() {
-    if (!selectedItem || generating || saving || savingLocal
-        || (revision !== null && reply !== lastStoredTextRef.current)) return
+    if (
+      !selectedItem ||
+      generating ||
+      saving ||
+      savingLocal ||
+      (revision !== null && reply !== lastStoredTextRef.current)
+    )
+      return
     const messageId = selectedItem.message.message_id
     const requestId = draftSafetyRef.current.beginPreview(messageId)
     if (requestId === null) return
     generationEpochRef.current += 1
-    setGenerating(true); setError(null); setLocalError(null)
+    setGenerating(true)
+    setError(null)
+    setLocalError(null)
     try {
       const draft = await api.previewDraft(messageId)
       if (!draftSafetyRef.current.isCurrentPreview(messageId, requestId)) return
       if (!draftSafetyRef.current.acceptsPreview(messageId, requestId, draft.message_id))
         throw new Error('Draft response does not match the selected email')
       lastStoredTextRef.current = draft.body
-      setReply(draft.body); setDraftTo(draft.to); setDraftSubject(draft.subject)
+      setReply(draft.body)
+      setDraftTo(draft.to)
+      setDraftSubject(draft.subject)
       setStaleConversation(draft.stale_conversation === true)
-      setRevision(draft.revision); setSaved(false)
+      setRevision(draft.revision)
+      setSaved(false)
     } catch (err) {
       if (draftSafetyRef.current.isCurrentPreview(messageId, requestId))
         setError(err instanceof Error ? err.message : 'Unable to generate reply')
@@ -143,111 +243,449 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
     }
   }
   async function saveReply() {
-    if (!selectedItem || saving || generating || savingLocal || revision === null
-        || reply !== lastStoredTextRef.current || !reply.trim() || saved
-        || (approval && approval.status !== 'saved') || staleConversation) return
+    if (
+      !selectedItem ||
+      saving ||
+      generating ||
+      savingLocal ||
+      revision === null ||
+      reply !== lastStoredTextRef.current ||
+      !reply.trim() ||
+      saved ||
+      (approval && approval.status !== 'saved') ||
+      staleConversation
+    )
+      return
     const messageId = selectedItem.message.message_id
     if (!draftSafetyRef.current.isSelected(messageId)) return
     const replacing = approval?.status === 'saved'
-    if (!window.confirm(replacing
-      ? 'Replace the existing Gmail draft with this reviewed working reply? This will NOT send the email.'
-      : 'Save this reviewed reply to Gmail Drafts? This will NOT send the email.')) return
+    if (
+      !window.confirm(
+        replacing
+          ? 'Replace the existing Gmail draft with this reviewed working reply? This will NOT send the email.'
+          : 'Save this reviewed reply to Gmail Drafts? This will NOT send the email.',
+      )
+    )
+      return
     // Guard in the same tick against double-clicks, and pin the target message.
     if (!draftSafetyRef.current.beginSave(messageId)) return
-    setSaving(true); setError(null)
+    setSaving(true)
+    setError(null)
     try {
       if (replacing) await api.updateDraft(messageId, reply, revision)
       else await api.saveDraft(messageId, reply, revision)
       if (draftSafetyRef.current.isSelected(messageId)) setSaved(true)
       await refreshDrafts()
     } catch (err) {
-      if (draftSafetyRef.current.isSelected(messageId)) setError(err instanceof Error ? err.message : 'Unable to save draft')
+      if (draftSafetyRef.current.isSelected(messageId))
+        setError(err instanceof Error ? err.message : 'Unable to save draft')
     } finally {
       draftSafetyRef.current.finishSave(messageId)
       setSaving(false)
     }
   }
-  return <div className="review-workspace">
-    <section className="panel review-overview">
-      <div className="panel-title"><div><h2>AI triage</h2><p>{assessmentDate ? `Latest completed run: ${new Date(assessmentDate).toLocaleString()}` : 'No completed assessment yet'}</p></div><ShieldCheck size={19}/></div>
-      <div className="review-metrics">
-        <div><strong>{queue.length}</strong><span>Recommended replies</span></div>
-        <div><strong>{coverage.assessed}/{coverage.total}</strong><span>Current inbox assessed</span></div>
-        <div><strong>{coverage.unassessed}</strong><span>Not assessed</span></div>
-      </div>
-      <div className="review-coverage" role="progressbar" aria-label="Assessment coverage" aria-valuemin={0} aria-valuemax={coverage.total || 1} aria-valuenow={coverage.assessed}>
-        <div style={{ width: `${coverage.total ? (100 * coverage.assessed / coverage.total) : 0}%` }}/>
-      </div>
-      <p className="review-footnote">Priorities refer only to emails in the loaded inbox. Assessments are AI recommendations, not instructions to act automatically.</p>
-      <div className="review-priorities"><span className="priority high">{totals.high} high</span><span className="priority medium">{totals.medium} medium</span><span className="priority low">{totals.low} low</span></div>
-    </section>
-    <section className="panel draft-activity">
-      <div className="panel-title"><div><h2>Gmail Drafts & approvals</h2><p>Account-specific draft metadata; email bodies are not stored in the approval history</p></div>
-        <button type="button" className="outline-button" onClick={() => void refreshDrafts()} disabled={draftsLoading}><RefreshCw size={15}/>{draftsLoading ? 'Checking…' : 'Refresh drafts'}</button>
-      </div>
-      {draftsError && <p className="reader-error"><AlertCircle size={15}/>{draftsError}</p>}
-      <div className="draft-activity-summary"><strong>{gmailDrafts.length}</strong> Gmail drafts shown <span>•</span> <strong>{approvals.length}</strong> recent approvals</div>
-      {draftsPartial && <p className="review-footnote">More Gmail drafts exist beyond the 50 shown.</p>}
-      {approvals.length === 0 && <p className="review-footnote">No locally recorded draft approvals yet. Existing Gmail drafts are checked separately.</p>}
-      {approvals.slice(0, 8).map(entry => <div className="draft-activity-row" key={`${entry.thread_id}-${entry.approved_at}`}>
-        <span className={`draft-status ${entry.status}`}>{entry.status === 'uncertain' ? 'Check Gmail' : entry.status}</span>
-        <span>{new Date(entry.approved_at * 1000).toLocaleString()}</span>
-        <small>Message {entry.message_id.slice(-10)}</small>
-      </div>)}
-    </section>
-    <div className="review-columns">
-      <section className="panel">
-        <div className="panel-title"><div><h2>Reply review queue</h2><p>Only messages flagged as needing an email reply</p></div><Mail size={18}/></div>
-        {!assessmentDate && <p className="empty">Run an AI assessment first. No reply decisions have been made.</p>}
-        {assessmentDate && !queue.length && <div className="review-empty"><CheckCircle2 size={28}/><strong>No replies recommended</strong><span>You can still review any message manually from Inbox.</span></div>}
-        {queue.map(item => <button className={`review-row ${selected === item.message.message_id ? 'chosen' : ''}`} key={item.message.message_id} onClick={() => chooseMessage(item.message.message_id)} disabled={saving || savingLocal || (revision !== null && reply !== lastStoredTextRef.current)}>
-          <div className="review-row-top"><span className={`priority ${item.assessment.priority.toLowerCase()}`}>{item.assessment.priority}</span><small>{item.message.date_received}</small></div>
-          <strong>{item.message.subject || '(No subject)'}</strong><span>{item.message.sender}</span><p>{item.assessment.summary}</p>
-        </button>)}
-      </section>
-      <section className="panel">
-        <div className="panel-title"><div><h2>Review decision</h2><p>No email is drafted or sent automatically</p></div><ShieldCheck size={18}/></div>
-        {!selectedItem && <div className="inbox-placeholder"><Clock3 size={28}/><strong>Select a recommended reply</strong><span>Review the AI recommendation, then open the email in Inbox to decide what to do.</span></div>}
-        {selectedItem && <div className="review-detail">
-          <button className="review-back" onClick={() => chooseMessage(null)} disabled={saving || savingLocal || (revision !== null && reply !== lastStoredTextRef.current)}><ArrowLeft size={15}/> Back to queue</button>
-          <h3>{selectedItem.message.subject}</h3>
-          <span className={`priority ${selectedItem.assessment.priority.toLowerCase()}`}>{selectedItem.assessment.priority} priority</span>
-          <dl><dt>AI summary</dt><dd>{selectedItem.assessment.summary}</dd><dt>Recommended action</dt><dd>{selectedItem.assessment.recommended_action}</dd><dt>Category</dt><dd>{selectedItem.assessment.category}</dd><dt>Deadline</dt><dd>{selectedItem.assessment.deadline || 'None detected'}</dd></dl>
-          {loading && <p className="review-footnote"><RefreshCw size={14}/> Loading original email…</p>}
-          {error && <p className="reader-error"><AlertCircle size={15}/>{error}</p>}
-          {localError && <p className="reader-error"><AlertCircle size={15}/>{localError}</p>}
-          {detail && <div className="review-original"><strong>Original message (read-only)</strong><div>{detail.body_text || '(No plain-text content)'}</div></div>}
-          {detail?.truncated && <p className="draft-notice" role="alert">This email is longer than 25,000 characters or some text could not be read. Reply generation is disabled so no questions are silently omitted. Existing working replies remain available.</p>}
-          <div className="draft-workspace">
-            <h4>AI reply draft</h4>
-            <p>Generate a suggestion, review and edit it, then explicitly approve saving a Gmail draft. Nothing is sent.</p>
-            {approval?.status === 'saved' && <p className="review-footnote">A Gmail draft already exists for this message. Saving the working reply will replace that draft after confirmation; no additional Gmail draft will be created.</p>}
-            {approval && approval.status !== 'saved' && <p className="draft-notice">A previous Gmail draft operation is pending or uncertain. You can edit and regenerate locally, but Gmail saving remains blocked pending reconciliation.</p>}
-            {staleConversation && <p className="draft-notice" role="status">A newer message exists in this conversation. This preview uses the selected older email and cannot be saved as a Gmail draft. Review the latest conversation in Gmail before replying.</p>}
-            <button type="button" className="outline-button" onClick={() => void generateReply()} disabled={detail?.truncated === true || generating || saving || savingLocal || (revision !== null && reply !== lastStoredTextRef.current)}>
-              <Sparkles size={16}/>{generating ? 'Generating…' : reply ? 'Regenerate suggested reply' : 'Generate suggested reply'}
-            </button>
-            {reply && <div className="draft-editor">
-              <dl><dt>To</dt><dd>{draftTo}</dd><dt>Subject</dt><dd>{draftSubject}</dd></dl>
-              <label htmlFor="draft-body">Reply body — editable</label>
-              <textarea id="draft-body" value={reply} maxLength={8000} rows={9} disabled={saving || generating} onChange={e => { setReply(e.target.value); setSaved(false) }}/>
-              <p className="review-footnote">{savingLocal ? 'Saving working reply locally…' : reply !== lastStoredTextRef.current ? 'Local changes pending…' : 'Working reply saved securely in Yesterbox; not sent.'}</p>
-              <div className="draft-actions"><small>{reply.length}/8000 characters</small>
-                {saved ? <span className="draft-saved"><CheckCircle2 size={17}/> Saved to Gmail Drafts; not sent (current version)</span>
-                  : approval && approval.status !== 'saved' ? <span>Gmail draft action pending review; local working reply is retained</span>
-                  : staleConversation ? <span>Newer conversation message detected; local working reply cannot be saved to Gmail</span>
-                  : <button type="button" className="primary-button" onClick={() => void saveReply()}
-                      disabled={!reply.trim() || saving || generating || savingLocal || revision === null || reply !== lastStoredTextRef.current}>
-                      <Save size={16}/>{saving ? 'Saving…' : approval?.status === 'saved' ? 'Approve & update Gmail draft' : 'Approve & save to Gmail Drafts'}
-                    </button>}
-
-              </div>
-            </div>}
+  async function resolveBlocked() {
+    if (!approval || approval.status === 'saved' || resolving || saving) return
+    const messageId = approval.message_id
+    if (
+      !window.confirm(
+        'Have you checked Gmail Drafts for this conversation? Yesterbox will look again and unlock saving. This reads Gmail only; nothing is written or sent.',
+      )
+    )
+      return
+    setResolving(true)
+    setError(null)
+    setResolveNote(null)
+    try {
+      const result = await api.resolveDraft(approval.thread_id)
+      await refreshDrafts()
+      if (draftSafetyRef.current.isSelected(messageId))
+        setResolveNote(
+          result.resolution === 'adopted'
+            ? 'Found one Gmail draft in this conversation. It is now the recorded draft; saving will update it.'
+            : 'No Gmail draft exists in this conversation. You can save this reply as a new draft.',
+        )
+    } catch (err) {
+      if (draftSafetyRef.current.isSelected(messageId))
+        setError(err instanceof Error ? err.message : 'Unable to re-check Gmail')
+    } finally {
+      setResolving(false)
+    }
+  }
+  return (
+    <div className="review-workspace">
+      <section className="panel review-overview">
+        <div className="panel-title">
+          <div>
+            <h2>AI triage</h2>
+            <p>
+              {assessmentDate
+                ? `Latest completed run: ${new Date(assessmentDate).toLocaleString()}`
+                : 'No completed assessment yet'}
+            </p>
           </div>
-          <button className="outline-button" onClick={() => { if (!draftSafetyRef.current.isSaving() && !savingLocal && reply === lastStoredTextRef.current) onInbox(selectedItem.message.message_id) }} disabled={saving || savingLocal || (revision !== null && reply !== lastStoredTextRef.current)}>Open in Inbox</button>
-          <p className="review-footnote">Drafts are created only after your approval. Yesterbox never sends mail.</p>
-        </div>}
+          <ShieldCheck size={19} />
+        </div>
+        <div className="review-metrics">
+          <div>
+            <strong>{queue.length}</strong>
+            <span>Recommended replies</span>
+          </div>
+          <div>
+            <strong>
+              {coverage.assessed}/{coverage.total}
+            </strong>
+            <span>Current inbox assessed</span>
+          </div>
+          <div>
+            <strong>{coverage.unassessed}</strong>
+            <span>Not assessed</span>
+          </div>
+        </div>
+        <div
+          className="review-coverage"
+          role="progressbar"
+          aria-label="Assessment coverage"
+          aria-valuemin={0}
+          aria-valuemax={coverage.total || 1}
+          aria-valuenow={coverage.assessed}
+        >
+          <div
+            style={{ width: `${coverage.total ? (100 * coverage.assessed) / coverage.total : 0}%` }}
+          />
+        </div>
+        <p className="review-footnote">
+          Priorities refer only to emails in the loaded inbox. Assessments are AI recommendations,
+          not instructions to act automatically.
+        </p>
+        <div className="review-priorities">
+          <span className="priority high">{totals.high} high</span>
+          <span className="priority medium">{totals.medium} medium</span>
+          <span className="priority low">{totals.low} low</span>
+        </div>
       </section>
+      <details className="panel draft-activity">
+        <summary className="panel-title">
+          <div>
+            <h2>Gmail Drafts & approvals</h2>
+            <p>
+              Account-specific draft metadata; email bodies are not stored in the approval history
+            </p>
+          </div>
+        </summary>
+        <div className="draft-activity-toolbar">
+          <button
+            type="button"
+            className="outline-button"
+            onClick={() => void refreshDrafts()}
+            disabled={draftsLoading}
+          >
+            <RefreshCw size={15} />
+            {draftsLoading ? 'Checking…' : 'Refresh drafts'}
+          </button>
+        </div>
+        {draftsError && (
+          <p className="reader-error">
+            <AlertCircle size={15} />
+            {draftsError}
+          </p>
+        )}
+        <div className="draft-activity-summary">
+          <strong>{gmailDrafts.length}</strong> Gmail drafts shown <span>•</span>{' '}
+          <strong>{approvals.length}</strong> recent approvals
+        </div>
+        {draftsPartial && (
+          <p className="review-footnote">More Gmail drafts exist beyond the 50 shown.</p>
+        )}
+        {approvals.length === 0 && (
+          <p className="review-footnote">
+            No locally recorded draft approvals yet. Existing Gmail drafts are checked separately.
+          </p>
+        )}
+        {approvals.slice(0, 8).map((entry) => (
+          <div className="draft-activity-row" key={`${entry.thread_id}-${entry.approved_at}`}>
+            <span className={`draft-status ${entry.status}`}>
+              {entry.status === 'uncertain' ? 'Check Gmail' : entry.status}
+            </span>
+            <span>{new Date(entry.approved_at * 1000).toLocaleString()}</span>
+            <small>Message {entry.message_id.slice(-10)}</small>
+          </div>
+        ))}
+      </details>
+      <div className="review-columns">
+        <section className="panel">
+          <div className="panel-title">
+            <div>
+              <h2>Draft queue</h2>
+              <p>Only messages flagged as needing an email reply</p>
+            </div>
+            <Mail size={18} />
+          </div>
+          {!assessmentDate && (
+            <p className="empty">Run an AI assessment first. No reply decisions have been made.</p>
+          )}
+          {assessmentDate && !queue.length && (
+            <div className="review-empty">
+              <CheckCircle2 size={28} />
+              <strong>No replies recommended</strong>
+              <span>You can still read every message and its assessment in Inbox.</span>
+            </div>
+          )}
+          {queue.map((item) => (
+            <button
+              className={`review-row ${selected === item.message.message_id ? 'chosen' : ''}`}
+              key={item.message.message_id}
+              onClick={() => chooseMessage(item.message.message_id)}
+              disabled={
+                saving || savingLocal || (revision !== null && reply !== lastStoredTextRef.current)
+              }
+            >
+              <div className="review-row-top">
+                <span className={`priority ${item.assessment.priority.toLowerCase()}`}>
+                  {item.assessment.priority}
+                </span>
+                <small>{item.message.date_received}</small>
+              </div>
+              <strong>{item.message.subject || '(No subject)'}</strong>
+              <span>{item.message.sender}</span>
+              <p>{item.assessment.summary}</p>
+            </button>
+          ))}
+        </section>
+        <section className="panel">
+          <div className="panel-title">
+            <div>
+              <h2>Review decision</h2>
+              <p>No email is drafted or sent automatically</p>
+            </div>
+            <ShieldCheck size={18} />
+          </div>
+          {!selectedItem && (
+            <div className="inbox-placeholder">
+              <Clock3 size={28} />
+              <strong>Select a recommended reply</strong>
+              <span>
+                Review the AI recommendation, then open the email in Inbox to decide what to do.
+              </span>
+            </div>
+          )}
+          {selectedItem && (
+            <div className="review-detail">
+              <button
+                className="review-back"
+                onClick={() => chooseMessage(null)}
+                disabled={
+                  saving ||
+                  savingLocal ||
+                  (revision !== null && reply !== lastStoredTextRef.current)
+                }
+              >
+                <ArrowLeft size={15} /> Back to queue
+              </button>
+              <h3>{selectedItem.message.subject}</h3>
+              <span className={`priority ${selectedItem.assessment.priority.toLowerCase()}`}>
+                {selectedItem.assessment.priority} priority
+              </span>
+              <dl>
+                <dt>AI summary</dt>
+                <dd>{selectedItem.assessment.summary}</dd>
+                <dt>Recommended action</dt>
+                <dd>{selectedItem.assessment.recommended_action}</dd>
+                <dt>Category</dt>
+                <dd>{selectedItem.assessment.category}</dd>
+                <dt>Deadline</dt>
+                <dd>{selectedItem.assessment.deadline || 'None detected'}</dd>
+              </dl>
+              {selectedItem.assessment.body_truncated && (
+                <p className="draft-notice" role="note">
+                  This email is longer than Yesterbox reads, so the assessment covers only the
+                  beginning. Read the full message before acting.
+                </p>
+              )}
+              {loading && (
+                <p className="review-footnote">
+                  <RefreshCw size={14} /> Loading original email…
+                </p>
+              )}
+              {error && (
+                <p className="reader-error">
+                  <AlertCircle size={15} />
+                  {error}
+                </p>
+              )}
+              {localError && (
+                <p className="reader-error">
+                  <AlertCircle size={15} />
+                  {localError}
+                </p>
+              )}
+              <button
+                className="outline-button review-open-inbox"
+                onClick={() => {
+                  if (
+                    !draftSafetyRef.current.isSaving() &&
+                    !savingLocal &&
+                    reply === lastStoredTextRef.current
+                  )
+                    onInbox(selectedItem.message.message_id)
+                }}
+                disabled={
+                  saving ||
+                  savingLocal ||
+                  (revision !== null && reply !== lastStoredTextRef.current)
+                }
+              >
+                Open in Inbox
+              </button>
+              {detail && (
+                <details className="review-original" key={selectedItem.message.message_id}>
+                  <summary>Original message (read-only)</summary>
+                  <div>{detail.body_text || '(No plain-text content)'}</div>
+                </details>
+              )}
+              {detail?.truncated && (
+                <p className="draft-notice" role="alert">
+                  This email is longer than 25,000 characters or some text could not be read. Reply
+                  generation is disabled so no questions are silently omitted. Existing working
+                  replies remain available.
+                </p>
+              )}
+              <CalendarAvailability key={`calendar-${selectedItem.message.message_id}`} />
+              <div className="draft-workspace">
+                <h4>AI reply draft</h4>
+                <p>
+                  Generate a suggestion, review and edit it, then explicitly approve saving a Gmail
+                  draft. Nothing is sent.
+                </p>
+                {approval?.status === 'saved' && (
+                  <p className="review-footnote">
+                    A Gmail draft already exists for this message. Saving the working reply will
+                    replace that draft after confirmation; no additional Gmail draft will be
+                    created.
+                  </p>
+                )}
+                {approval && approval.status !== 'saved' && (
+                  <p className="draft-notice">
+                    A previous Gmail draft save had an unknown outcome, so saving is blocked to
+                    avoid a duplicate. Check Gmail Drafts for this conversation, then let Yesterbox
+                    look again.{' '}
+                    <button
+                      type="button"
+                      className="outline-button"
+                      onClick={() => void resolveBlocked()}
+                      disabled={resolving || saving}
+                    >
+                      {resolving ? 'Checking Gmail…' : 'I checked Gmail — unlock saving'}
+                    </button>
+                  </p>
+                )}
+                {resolveNote && (
+                  <p className="review-footnote" role="status">
+                    {resolveNote}
+                  </p>
+                )}
+                {staleConversation && (
+                  <p className="draft-notice" role="status">
+                    A newer message exists in this conversation. This preview uses the selected
+                    older email and cannot be saved as a Gmail draft. Review the latest conversation
+                    in Gmail before replying.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="outline-button"
+                  onClick={() => void generateReply()}
+                  disabled={
+                    detail?.truncated === true ||
+                    generating ||
+                    saving ||
+                    savingLocal ||
+                    (revision !== null && reply !== lastStoredTextRef.current)
+                  }
+                >
+                  <Sparkles size={16} />
+                  {generating
+                    ? 'Generating…'
+                    : reply
+                      ? 'Regenerate suggested reply'
+                      : 'Generate suggested reply'}
+                </button>
+                {reply && (
+                  <div className="draft-editor">
+                    <dl>
+                      <dt>To</dt>
+                      <dd>{draftTo}</dd>
+                      <dt>Subject</dt>
+                      <dd>{draftSubject}</dd>
+                    </dl>
+                    <label htmlFor="draft-body">Reply body — editable</label>
+                    <textarea
+                      id="draft-body"
+                      value={reply}
+                      maxLength={8000}
+                      rows={19}
+                      disabled={saving || generating}
+                      onChange={(e) => {
+                        setReply(e.target.value)
+                        setSaved(false)
+                      }}
+                    />
+                    <p className="review-footnote">
+                      {savingLocal
+                        ? 'Saving working reply locally…'
+                        : reply !== lastStoredTextRef.current
+                          ? 'Local changes pending…'
+                          : 'Working reply saved securely in Yesterbox; not sent.'}
+                    </p>
+                    <div className="draft-actions">
+                      <small>{reply.length}/8000 characters</small>
+                      {saved ? (
+                        <span className="draft-saved">
+                          <CheckCircle2 size={17} /> Saved to Gmail Drafts; not sent (current
+                          version)
+                        </span>
+                      ) : approval && approval.status !== 'saved' ? (
+                        <span>
+                          Gmail draft action pending review; local working reply is retained
+                        </span>
+                      ) : staleConversation ? (
+                        <span>
+                          Newer conversation message detected; local working reply cannot be saved
+                          to Gmail
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={() => void saveReply()}
+                          disabled={
+                            !reply.trim() ||
+                            saving ||
+                            generating ||
+                            savingLocal ||
+                            revision === null ||
+                            reply !== lastStoredTextRef.current
+                          }
+                        >
+                          <Save size={16} />
+                          {saving
+                            ? 'Saving…'
+                            : approval?.status === 'saved'
+                              ? 'Approve & update Gmail draft'
+                              : 'Approve & save to Gmail Drafts'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <p className="review-footnote">
+                Drafts are created only after your approval. Yesterbox never sends mail.
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
-  </div>
+  )
 }

@@ -1,8 +1,6 @@
-import os
 import sqlite3
-from pathlib import Path
 from cryptography.fernet import Fernet
-from rotate_credentials import rotate
+from tools.rotate_credentials import rotate
 
 
 def test_success(tmp_path, monkeypatch):

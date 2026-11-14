@@ -1,5 +1,4 @@
 """Offline read-only Gmail draft reconciliation tests. No network calls."""
-from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 from api import draft_review as dr

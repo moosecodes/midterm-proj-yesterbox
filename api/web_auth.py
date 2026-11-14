@@ -1,9 +1,10 @@
-"""Local-development Google OAuth web login.
+"""Google OAuth web login for the multi-user API.
 
 Identity comes ONLY from a Google-verified ID token, never a request parameter.
-This adds a separate web login and does not yet change the legacy API-key routes.
+Legacy API-key routes are disabled whenever this module is installed.
 The signed cookie contains only opaque session and OAuth state references.
 """
+import json
 import os
 import secrets
 from pathlib import Path
@@ -17,6 +18,8 @@ from api.account_store import (
 )
 from api import session_store, oauth_state_store
 
+from api.calendar_scopes import CALENDAR_SCOPES
+
 router = APIRouter(prefix="/auth", tags=["web-auth"])
 SCOPES = [
     "openid",
@@ -24,7 +27,17 @@ SCOPES = [
     "https://www.googleapis.com/auth/userinfo.profile",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
+    *CALENDAR_SCOPES,
 ]
+
+
+def _frontend_redirect_url():
+    """Server-configured landing page; in production only the same-origin root."""
+    from api.preflight import DEV_FRONTEND_URL, frontend_redirect_issue
+
+    if os.getenv("YESTERBOX_ENV") == "production" and frontend_redirect_issue():
+        raise HTTPException(503, "Production frontend redirect is not configured safely")
+    return os.getenv("YESTERBOX_FRONTEND_URL", DEV_FRONTEND_URL)
 
 
 def _configuration():
@@ -75,6 +88,9 @@ def login(request: Request):
 
 @router.get("/callback")
 def callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
+    # Resolve the landing page first: a misconfigured server must fail before
+    # any sign-in state is consumed or a session is issued.
+    frontend_url = _frontend_redirect_url()
     expected_state = request.session.pop("oauth_state", None)
     if not expected_state or not state or not secrets.compare_digest(expected_state, state):
         raise HTTPException(400, "OAuth state invalid or expired")
@@ -97,11 +113,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         claims = _verified_claims(credentials.id_token, credentials.client_id, nonce)
     except Exception as exc:
         raise HTTPException(401, "Google identity verification failed") from exc
-    from api.account_store import AccountDeletionInProgress
-    try:
-        user_id = get_or_create_user(claims["sub"])
-    except AccountDeletionInProgress as exc:
-        raise HTTPException(409, 'Account deletion is being completed') from exc
+    user_id = get_or_create_user(claims["sub"])
     # A consent run may omit a previously-issued refresh token. Preserve it
     # only for this *verified same Google user*, not for a different account.
     # A successful, verified Google consent round-trip is required to recover
@@ -123,7 +135,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     if not credentials.refresh_token and previous_json:
         from google.oauth2.credentials import Credentials
         try:
-            previous = Credentials.from_authorized_user_info(__import__('json').loads(previous_json))
+            previous = Credentials.from_authorized_user_info(json.loads(previous_json))
             credentials.refresh_token = previous.refresh_token
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(409, "Stored Google connection is invalid; reconnect Google") from exc
@@ -147,11 +159,6 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     sid, csrf = session_store.issue(user_id)
     request.session["sid"] = sid
     request.session["csrf"] = csrf
-    frontend_url = os.getenv(
-        "YESTERBOX_FRONTEND_URL",
-        "http://127.0.0.1:5173/",
-    )
-
     return RedirectResponse(
         url=frontend_url,
         status_code=303,
@@ -163,8 +170,7 @@ def me(request: Request):
     record = session_store.resolve(request.session.get("sid"))
     if not record:
         raise HTTPException(401, "Not authenticated")
-    return {"authenticated": True, "user_id": record["user_id"],
-            "account_deletion_enabled": os.getenv("YESTERBOX_ENABLE_ACCOUNT_DELETION") == "1"}
+    return {"authenticated": True, "user_id": record["user_id"]}
 
 
 @router.get("/csrf")
@@ -188,7 +194,6 @@ def require_csrf(request: Request):
     if not session_store.resolve(sid):
         raise HTTPException(401, "Not authenticated")
     origin = request.headers.get("origin")
-    iorigin = request.headers.get("origin")
 
     if origin:
         allowed_origins = {str(request.base_url).rstrip("/")}
@@ -217,8 +222,8 @@ def logout(request: Request):
 def install_web_auth(app):
     """Install once, while constructing the FastAPI application.
 
-    For production: use HTTPS, secure cookies and a revocable server-side
-    session store; do not use this development cookie session in production.
+    The signed cookie carries only opaque handles; the revocable session
+    record lives in api.session_store. Production requires HTTPS and secure cookies.
     """
     from starlette.middleware.sessions import SessionMiddleware
     secret = os.getenv("YESTERBOX_SESSION_SECRET")

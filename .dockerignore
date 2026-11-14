@@ -3,16 +3,7 @@
 !api/
 !api/*.py
 !*.py
-!requirements.txt
-!requirements-api.txt
-!requirements-auth.txt
-!requirements-web-auth.txt
-!requirements-offsite-registry.txt
-!tools/
-!tools/deletion_registry.py
-!tools/offsite_deletion_registry.py
-!tools/offline_deletion_checkpoint.py
-!tools/deletion_approval.py
+!requirements.lock
 !frontend/
 !frontend/package.json
 !frontend/package-lock.json

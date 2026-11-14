@@ -4,6 +4,7 @@ No Gmail operations or draft writes.
 """
 
 import json
+import re
 
 from api.reply_planning import ReplyPlan
 from api.reply_quality import validate_reply_quality
@@ -259,6 +260,98 @@ Do not copy or refer to the previous response. Return JSON only.
 """
 
 
+_PLACEHOLDER_SHAPE = re.compile(r"^\[[A-Z][A-Z0-9 _/-]{2,100}\]$")
+
+
+def repair_placeholder_format(raw: str) -> str:
+    """Fix the typography of a placeholder, never its meaning.
+
+    The schema allows only `[UPPER CASE WORDS]` as a placeholder. Models
+    sometimes add punctuation ("[WHO PRESENTS?]"), use lower case, or send an
+    empty string instead of null. Rejecting the whole reply for that wastes two
+    calls, so the placeholder and its single occurrence in the answer text are
+    rewritten to the allowed form. Anything that is not clearly a placeholder
+    problem is returned untouched and fails validation as before.
+    """
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw
+    answers = data.get("answers") if isinstance(data, dict) else None
+    if not isinstance(answers, list):
+        return raw
+    changed = False
+    for answer in answers:
+        if not isinstance(answer, dict):
+            continue
+        placeholder = answer.get("placeholder")
+        if not isinstance(placeholder, str) or _PLACEHOLDER_SHAPE.match(placeholder):
+            continue
+        if not placeholder.strip():
+            answer["placeholder"] = None
+            changed = True
+            continue
+        words = re.sub(
+            r"[^A-Z0-9 _/-]", " ", placeholder.strip().strip("[]").upper()
+        )
+        words = re.sub(r"\s+", " ", words).strip()
+        if not words[:1].isalpha():
+            words = f"ENTER {words}".strip()
+        fixed = f"[{words[:100].strip()}]"
+        text = answer.get("text")
+        if (
+            _PLACEHOLDER_SHAPE.match(fixed)
+            and isinstance(text, str)
+            and text.count(placeholder) == 1
+        ):
+            answer["placeholder"] = fixed
+            answer["text"] = text.replace(placeholder, fixed)
+            changed = True
+    return json.dumps(data) if changed else raw
+
+
+_KNOWN_REPLY_FIELDS = frozenset(
+    {"greeting", "answers", "closing", "request_id", "text", "placeholder"}
+)
+_FINISH_REASONS = frozenset(
+    {"stop", "length", "content_filter", "tool_calls", "function_call"}
+)
+
+
+def _safe_finish_reason(response) -> str:
+    """Finish reason from a fixed vocabulary; never free text."""
+    try:
+        reason = response.choices[0].finish_reason
+    except (AttributeError, IndexError, TypeError):
+        return "none"
+    return reason if reason in _FINISH_REASONS else "other"
+
+
+def _safe_validation_problems(exc) -> list[str]:
+    """Describe why structured output was rejected without its content.
+
+    Each entry is `<field path>:<pydantic error type>`. Field names outside
+    the schema are model-written text, so they are reported as `<extra>`.
+    Values, messages and the response itself are never included.
+    """
+    errors = getattr(exc, "errors", None)
+    if not callable(errors):
+        return ["empty_response"]
+    problems = []
+    for error in errors(include_url=False, include_input=False,
+                        include_context=False)[:10]:
+        path = ".".join(
+            str(part) if isinstance(part, int) or part in _KNOWN_REPLY_FIELDS
+            else "<extra>"
+            for part in error.get("loc", ())
+        )
+        kind = str(error.get("type", "unknown"))
+        if not re.fullmatch(r"[a-z_]{1,40}", kind):
+            kind = "unknown"
+        problems.append(f"{path or '<root>'}:{kind}")
+    return problems
+
+
 def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
     """Generate, verify, and render a structured email reply.
 
@@ -321,13 +414,17 @@ def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
             if not response.choices or not response.choices[0].message.content:
                 raise ValueError("Empty structured composition response")
             structured = StructuredReply.model_validate_json(
-                response.choices[0].message.content
+                repair_placeholder_format(response.choices[0].message.content)
             )
         except ValueError as exc:
             import logging
 
             logging.getLogger("yesterbox.reply_composer").warning(
-                "structured_output_validation_failed attempt=%d", attempt + 1
+                "structured_output_validation_failed attempt=%d "
+                "finish_reason=%s problems=%s",
+                attempt + 1,
+                _safe_finish_reason(response),
+                _safe_validation_problems(exc),
             )
             if attempt == 1:
                 raise ValueError(

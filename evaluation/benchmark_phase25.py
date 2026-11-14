@@ -6,6 +6,7 @@ Live runs need BOTH --allow-paid and an explicit --max-spend-usd budget.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import os
@@ -16,6 +17,7 @@ from evaluation.evaluate import DatasetError, check_gates, evaluate, load_jsonl
 
 # Conservative billing envelope for the CURRENT assessor's bounded prompt and
 # 800 max output tokens. Adjust this when the production prompt/model changes.
+# Prices default to the YESTERBOX_PRICE_* settings, then to gpt-6-luna's.
 INPUT_TOKEN_CEILING_PER_CASE = 25000
 OUTPUT_TOKEN_CEILING_PER_CASE = 800
 DEFAULT_GOLD = 'evaluation/fixtures_phase25.jsonl'
@@ -63,8 +65,8 @@ def main(argv=None):
     parser.add_argument('--max-cases', type=int, default=26)
     parser.add_argument('--allow-paid', action='store_true')
     parser.add_argument('--max-spend-usd', help='Required for live runs; conservative budget guard')
-    parser.add_argument('--input-price-per-1m', default='0.15')
-    parser.add_argument('--output-price-per-1m', default='0.60')
+    parser.add_argument('--input-price-per-1m', default=os.getenv('YESTERBOX_PRICE_INPUT_PER_1M_USD') or '0.10')
+    parser.add_argument('--output-price-per-1m', default=os.getenv('YESTERBOX_PRICE_OUTPUT_PER_1M_USD') or '0.50')
     args = parser.parse_args(argv)
     try:
         gold = load_jsonl(args.gold, mode='gold')
@@ -113,6 +115,9 @@ def main(argv=None):
         predictions = load_jsonl(out, mode='pred')
         report = evaluate(gold, predictions)
         report['model_run'] = True
+        from yesterbox_model import configured_model
+        report['model_configured'] = configured_model()
+        report['run_at_utc'] = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         report['selected_count'] = len(selected)
         report['cost_envelope_usd'] = str(envelope)
         report['budget_usd'] = str(budget)

@@ -13,6 +13,14 @@ from api.jobs import _db
 
 router = APIRouter(prefix='/api/v2', tags=['observability'])
 MAX_SCAN = 1000
+# Every fixed code the worker, queue or disconnect flow can store. Anything
+# else is reported as "other" rather than echoed from the database.
+SAFE_ERROR_CODES = frozenset({
+    'assessment_failed', 'worker_interrupted', 'retry_exhausted', 'temporary_failure',
+    'google_not_connected', 'google_connection_invalid', 'google_credentials_unavailable',
+    'google_authorization_expired', 'google_access_denied', 'google_disconnected',
+    'ai_budget_exceeded', 'ai_budget_unavailable',
+})
 
 def _dt(value):
     if not value:
@@ -43,7 +51,7 @@ def summarize_jobs(rows, *, now=None):
     for row in items:
         if row['status'] == 'failed' and row.get('error_code'):
             # Only known, safe internal codes; do not echo arbitrary DB error strings.
-            known = {'assessment_failed', 'worker_interrupted', 'retry_exhausted', 'temporary_failure'}
+            known = SAFE_ERROR_CODES
             code = row['error_code'] if row['error_code'] in known else 'other'
             errors[code] += 1
         if row['status'] == 'completed':

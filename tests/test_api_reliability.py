@@ -1,5 +1,4 @@
 """Offline reliability tests; no Gmail or OpenAI requests."""
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -8,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from api.main import app
 from api.jobs import (create_job, get_job, claim_next, finish_job,
-                      list_jobs, recover_stale, retry_job)
+                      list_jobs, recover_stale)
 from api.worker import run_once
 
 

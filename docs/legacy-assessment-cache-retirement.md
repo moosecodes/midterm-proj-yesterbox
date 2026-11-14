@@ -8,31 +8,32 @@ unsafe to infer a user's ownership from a hash or guess from message content.
 
 ## Safeguard
 
-When `YESTERBOX_MULTIUSER=1`, `gmail_drafts.assess_inbox` ignores the shared
+When `YESTERBOX_MULTIUSER=1`, `inbox_assessment.assess_inbox` ignores the shared
 cache, even when `YESTERBOX_DISABLE_CACHE` is unset. This applies to both the
 multi-user worker and any legacy assessment code that might execute in the
 production process. Standalone CLI mode still caches as before. A future
 per-account assessment cache must use the authenticated internal user ID and
-must be included in account deletion, backups, and write fencing.
+must be included in backups and account export.
 
-**Trade-off:** multi-user assessments are recomputed rather than reused from
-this legacy SQLite cache. Expect additional LLM calls/cost until an owner-
-scoped replacement is available. This change does not erase Gmail messages,
-Gmail drafts, or job results.
+**Replacement:** multi-user mode now caches assessments per account in
+`api/assessment_store.py`. Rows carry the authenticated internal user ID, live
+in the jobs database (so they share its backups), are included in account
+export, and are removed on Google disconnect. The legacy
+shared cache is still never read or written in multi-user mode. This change
+does not erase Gmail messages, Gmail drafts, or job results.
 
 ## Production retirement (separate, controlled operation)
 
-1. Keep account deletion disabled. Do not remove the legacy database while
-   production still runs old code that can read or recreate it.
+1. Do not remove the legacy database while production still runs old code
+   that can read or recreate it.
 2. Verify the new application image has `YESTERBOX_MULTIUSER=1`, passes tests,
-   and has been safely deployed with the rest of the deletion protections.
+   and has been safely deployed.
 3. During an approved maintenance window, stop **all** processes that could
-   open the cache, including the API, worker, and any legacy CLI jobs.
+   open the cache, including the API and worker.
 4. Verify the known cache file path and table name, inventory remaining row
    counts (no payloads or private identifiers), and obtain any operator-
    approved evidence needed for audit. Do **not** migrate the unowned rows to
-   a particular user or upload them as part of the independent deletion
-   registry.
+   a particular user.
 5. Remove only the verified legacy cache database and any SQLite WAL/SHM
    companions while processes are stopped; preserve all other SQLite files.
    Do not claim complete physical erasure of old disk snapshots or prior
@@ -42,6 +43,4 @@ Gmail drafts, or job results.
    completed cleanup in the deployment change log.
 
 The existing production backup excludes this database, but historical server
-snapshots might include it. Review their retention separately. Do not run the
-retirement procedure before completing the remaining account-deletion safety
-and disaster-recovery work.
+snapshots might include it. Review their retention separately.

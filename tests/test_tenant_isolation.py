@@ -1,5 +1,4 @@
 """Offline isolation tests. No real Gmail, Google, or LLM requests."""
-import os
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -10,7 +9,7 @@ from fastapi.testclient import TestClient
 from starlette.middleware.sessions import SessionMiddleware
 from api import session_store
 
-from api.jobs import create_job, get_owned_job, list_owned_jobs, claim_next
+from api.jobs import create_job, get_owned_job
 from api.tenant import install_tenant_api
 from api.worker import run_once
 

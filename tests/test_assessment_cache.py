@@ -172,7 +172,7 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(self.path.parent.stat().st_mode & 0o777, 0o700)
 
     def test_assess_inbox_reuses_cache_and_does_not_recall_model(self):
-        tree = ast.parse((ROOT / "gmail_drafts.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "inbox_assessment.py").read_text(encoding="utf-8"))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                   and n.name == "assess_inbox")
         cache_cls = self.ns["AssessmentCache"]
@@ -187,7 +187,7 @@ class CacheTests(unittest.TestCase):
             "assess_email": model,
         }
         exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])),
-                     str(ROOT / "gmail_drafts.py"), "exec"), ns)
+                     str(ROOT / "inbox_assessment.py"), "exec"), ns)
         def row_iter():
             return iter([("m1", email_row())])
         dataframe = Mock()
@@ -219,7 +219,7 @@ class CacheTests(unittest.TestCase):
         c.close()
         before = self.path.read_bytes()
 
-        tree = ast.parse((ROOT / "gmail_drafts.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "inbox_assessment.py").read_text(encoding="utf-8"))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                   and n.name == "assess_inbox")
         model = Mock(return_value=example_assessment())
@@ -230,7 +230,7 @@ class CacheTests(unittest.TestCase):
             "assess_email": model,
         }
         exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])),
-                     str(ROOT / "gmail_drafts.py"), "exec"), ns)
+                     str(ROOT / "inbox_assessment.py"), "exec"), ns)
         df = Mock()
         df.__len__ = Mock(return_value=1)
         df.iterrows = lambda: iter([("m1", row)])
@@ -245,14 +245,14 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_multiuser_mode_never_creates_unowned_cache(self):
-        tree = ast.parse((ROOT / "gmail_drafts.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "inbox_assessment.py").read_text(encoding="utf-8"))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                   and n.name == "assess_inbox")
         cache_factory = Mock(side_effect=AssertionError("Legacy cache opened"))
         model = Mock(return_value=example_assessment())
         ns = {"AssessmentCache": cache_factory, "MODEL": "gpt-4o-mini", "assess_email": model}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])),
-                     str(ROOT / "gmail_drafts.py"), "exec"), ns)
+                     str(ROOT / "inbox_assessment.py"), "exec"), ns)
         df = Mock()
         df.__len__ = Mock(return_value=1)
         df.iterrows = lambda: iter([("m1", email_row())])
@@ -264,7 +264,7 @@ class CacheTests(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_disable_cache_forces_live_assessment(self):
-        tree = ast.parse((ROOT / "gmail_drafts.py").read_text(encoding="utf-8"))
+        tree = ast.parse((ROOT / "inbox_assessment.py").read_text(encoding="utf-8"))
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
                   and n.name == "assess_inbox")
         model = Mock(return_value=example_assessment())
@@ -273,7 +273,7 @@ class CacheTests(unittest.TestCase):
               "profile": {"emailAddress": "owner@example.org"},
               "MODEL": "gpt-4o-mini", "assess_email": model}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])),
-                     str(ROOT / "gmail_drafts.py"), "exec"), ns)
+                     str(ROOT / "inbox_assessment.py"), "exec"), ns)
         df = Mock()
         df.__len__ = Mock(return_value=1)
         df.iterrows = lambda: iter([("m1", email_row())])

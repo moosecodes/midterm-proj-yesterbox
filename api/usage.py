@@ -8,7 +8,6 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import os
-import re
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
@@ -68,14 +67,8 @@ def _matches_priced_model(configured, reported):
     Do not use loose startswith matching: a different model family may have
     a different rate even when its name starts with the same text.
     """
-    if not configured or not reported:
-        return False
-    if configured == reported:
-        return True
-    # Only this known alias has a validated versioned provider naming pattern.
-    if configured == 'gpt-4o-mini':
-        return re.fullmatch(r'gpt-4o-mini-\d{4}-\d{2}-\d{2}', reported) is not None
-    return False
+    from yesterbox_model import matches_model
+    return matches_model(configured, reported)
 
 
 def record_response(response):
@@ -104,15 +97,13 @@ def record_response(response):
         if _matches_priced_model(priced_model, model) and pin is not None and pout is not None:
             cost = str((Decimal(incoming) * pin + Decimal(outgoing) * pout) / Decimal(1_000_000))
         owner, operation, job = scope
-        from api.account_store import account_write_scope
-        with account_write_scope(owner):
-            with _db() as con:
-                con.execute('''INSERT INTO openai_usage
-                (id,owner_id,operation,job_id,model,recorded_at,prompt_tokens,completion_tokens,estimated_usd)
-                VALUES (?,?,?,?,?,?,?,?,?)''', (
-                    str(uuid4()), owner, operation, job, model,
-                    datetime.now(timezone.utc).isoformat(), incoming, outgoing, cost,
-                ))
+        with _db() as con:
+            con.execute('''INSERT INTO openai_usage
+            (id,owner_id,operation,job_id,model,recorded_at,prompt_tokens,completion_tokens,estimated_usd)
+            VALUES (?,?,?,?,?,?,?,?,?)''', (
+                str(uuid4()), owner, operation, job, model,
+                datetime.now(timezone.utc).isoformat(), incoming, outgoing, cost,
+            ))
         return True
     except Exception:
         # Avoid raw exceptions that might carry provider metadata.

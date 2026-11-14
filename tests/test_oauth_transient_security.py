@@ -1,8 +1,6 @@
 """Offline tests for confidential, single-use OAuth transient context."""
-import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
 from cryptography.fernet import Fernet

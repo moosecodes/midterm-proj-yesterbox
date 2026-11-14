@@ -5,6 +5,27 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
+DEV_FRONTEND_URL = 'http://127.0.0.1:5173/'
+
+
+def frontend_redirect_issue(env=None):
+    """Why the post-login landing page is unsafe for production, or None.
+
+    The browser is sent there straight after sign-in, so it must be the root
+    of the same HTTPS origin that receives the OAuth callback and nothing else.
+    """
+    env = os.environ if env is None else env
+    callback = urlsplit(env.get('YESTERBOX_GOOGLE_REDIRECT_URI', ''))
+    target = urlsplit(env.get('YESTERBOX_FRONTEND_URL', DEV_FRONTEND_URL))
+    if (callback.scheme != 'https' or target.scheme != 'https'
+            or not callback.hostname or target.netloc != callback.netloc
+            or callback.path != '/auth/callback' or target.path != '/'
+            or target.query or target.fragment or target.username or target.password):
+        return ('YESTERBOX_FRONTEND_URL must be the HTTPS root of the same origin '
+                'as YESTERBOX_GOOGLE_REDIRECT_URI')
+    return None
+
+
 def check_production_config(env=None):
     env = os.environ if env is None else env
     issues = []
@@ -22,6 +43,10 @@ def check_production_config(env=None):
     parsed = urlsplit(uri)
     if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password or parsed.fragment:
         issues.append('A valid HTTPS Google redirect URI is required')
+    else:
+        redirect_issue = frontend_redirect_issue(env)
+        if redirect_issue:
+            issues.append(redirect_issue)
     if len(env.get('YESTERBOX_SESSION_SECRET', '')) < 48:
         issues.append('Session secret must be at least 48 characters')
     key = env.get('YESTERBOX_TOKEN_ENCRYPTION_KEY', '')
@@ -46,8 +71,13 @@ def check_production_config(env=None):
             and rates.get('YESTERBOX_AI_MONTHLY_USD') is not None
             and rates['YESTERBOX_AI_DAILY_USD'] > rates['YESTERBOX_AI_MONTHLY_USD']):
         issues.append('Daily AI budget cannot exceed monthly budget')
-    if env.get('YESTERBOX_PRICED_MODEL') != 'gpt-4o-mini':
-        issues.append('YESTERBOX_PRICED_MODEL must match the supported gpt-4o-mini assessor model')
+    # The prices above are entered for one model. Refuse to start if the model
+    # in use is not the model those prices describe.
+    from yesterbox_model import configured_model
+    model = configured_model(env)
+    if env.get('YESTERBOX_PRICED_MODEL') != model:
+        issues.append(f'YESTERBOX_PRICED_MODEL must equal the configured model ({model}); '
+                      'update it together with both price settings')
     for field in ('YESTERBOX_JOBS_DB', 'YESTERBOX_ACCOUNTS_DB',
                   'YESTERBOX_USAGE_DB', 'YESTERBOX_DRAFT_LEDGER_DB',
                   'YESTERBOX_SESSIONS_DB', 'YESTERBOX_OAUTH_STATE_DB',

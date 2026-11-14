@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Yesterbox API", version="0.1.0")
+app = FastAPI(title="Yesterbox API", version="2.1.0")
 
 from api.security_controls import install_security_controls
 
@@ -95,6 +95,22 @@ class AssessmentItem(BaseModel):
     summary: str
     recommended_action: str
     deadline: str | None = None
+    # True when the email was longer than the assessor reads, so this
+    # assessment is based on the beginning of the message only.
+    body_truncated: bool = False
+
+
+def build_assessment_item(frame, message_id, assessment) -> "AssessmentItem":
+    """Validate one model result and attach facts the model does not decide."""
+    from email_assessment import validate_assessment
+    from yesterbox_ai import body_exceeds_assessment_limit
+
+    validated = validate_assessment(assessment)
+    try:
+        truncated = bool(body_exceeds_assessment_limit(frame.loc[message_id]))
+    except (KeyError, TypeError, ValueError):
+        truncated = False
+    return AssessmentItem(message_id=str(message_id), body_truncated=truncated, **validated)
 
 
 class AssessmentError(BaseModel):
@@ -111,17 +127,20 @@ class AssessmentResponse(BaseModel):
     errors: list[AssessmentError]
 
 
-def assessment_reader(service):
+def assessment_reader(service, owner_id=None):
     """Run existing validated assessment/cache pipeline with this account's identity.
+
+    owner_id (the authenticated internal account ID) enables that account's
+    own assessment cache in multi-user mode.
 
     Never drafts or sends. API response excludes email bodies and raw exceptions.
     """
     from gmail_auth import get_gmail_profile
-    from gmail_drafts import assess_inbox
+    from inbox_assessment import assess_inbox
 
     account = get_gmail_profile(service)["emailAddress"]
     frame = inbox_reader(service)
-    results = assess_inbox(frame, mailbox_email=account)
+    results = assess_inbox(frame, mailbox_email=account, owner_id=owner_id)
     return account, frame, results
 
 
@@ -132,8 +151,6 @@ def assessment_reader(service):
 )
 def inbox_assessments(service=Depends(gmail_client)):
     """Read-only email triage. May incur LLM API charges on cache misses."""
-    from email_assessment import validate_assessment
-
     try:
         account, frame, raw_results = assessment_reader(service)
         successful = []
@@ -145,8 +162,7 @@ def inbox_assessments(service=Depends(gmail_client)):
                 failures.append(AssessmentError(message_id=ident))
                 continue
             try:
-                validated = validate_assessment(assessment)
-                successful.append(AssessmentItem(message_id=ident, **validated))
+                successful.append(build_assessment_item(frame, message_id, assessment))
             except (ValueError, TypeError):
                 failures.append(AssessmentError(message_id=ident))
     except HTTPException:
@@ -206,3 +222,6 @@ if os.getenv("YESTERBOX_MULTIUSER") == "1":
 
     from api.metrics import install_metrics
     install_metrics(app)
+
+    from api.calendar_availability import router as calendar_router
+    app.include_router(calendar_router)

@@ -1,6 +1,7 @@
-# CI top-level dependencies. Generated lockfile must be committed alongside this input.
+# CI top-level dependencies. Regenerate both lockfiles with tools/update_ci_lock.sh
+# and commit them alongside this file.
 -r requirements.txt
 -r requirements-api.txt
 -r requirements-auth.txt
 -r requirements-web-auth.txt
-ruff==0.13.3
+ruff==0.17.5
