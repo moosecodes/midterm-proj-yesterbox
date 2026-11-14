@@ -20,6 +20,7 @@ import {
 } from './api'
 import { assessmentCoverage, getPriorityTotals, reviewQueue } from './review'
 import { createDraftSafety } from './draftSafety'
+import CalendarAvailability from './CalendarAvailability'
 
 export default function ReviewQueue({
   messages,
@@ -549,6 +550,7 @@ export default function ReviewQueue({
                   replies remain available.
                 </p>
               )}
+              <CalendarAvailability key={`calendar-${selectedItem.message.message_id}`} />
               <div className="draft-workspace">
                 <h4>AI reply draft</h4>
                 <p>
@@ -621,7 +623,7 @@ export default function ReviewQueue({
                       id="draft-body"
                       value={reply}
                       maxLength={8000}
-                      rows={9}
+                      rows={19}
                       disabled={saving || generating}
                       onChange={(e) => {
                         setReply(e.target.value)

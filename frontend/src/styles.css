@@ -1764,3 +1764,280 @@ select:focus-visible {
   justify-content: flex-end;
   padding: 16px 22px 0;
 }
+
+/* Sign-in accents complement the dark workspace. */
+.login-page {
+  background: radial-gradient(ellipse at top left, #1e2444 0%, #121724 48%, #11151b 100%);
+}
+.login-page .eyebrow {
+  color: #b6a5ff;
+}
+.login-page .logo-badge {
+  background: linear-gradient(135deg, #8cb7ff, #bda3ff);
+  color: #171d35;
+  box-shadow: 0 8px 32px #8471ff26;
+}
+.login-panel h1 em {
+  color: #b6a5ff;
+}
+.login-page .primary-button {
+  background: linear-gradient(110deg, #9bc1ff, #c3adff);
+  color: #171d35;
+  border: 1px solid #c6c4ff;
+}
+.login-page .primary-button:hover {
+  background: linear-gradient(110deg, #b5d1ff, #d3c2ff);
+}
+.login-safe svg {
+  color: #65d49b;
+  flex-shrink: 0;
+}
+.login-art {
+  background:
+    radial-gradient(ellipse at 75% 20%, #633b754d, transparent 60%),
+    radial-gradient(ellipse at 25% 85%, #245f794d, transparent 60%), #161b30;
+}
+.login-art .art-glow {
+  display: block;
+  background: #8971e6;
+  opacity: 0.18;
+  pointer-events: none;
+}
+.login-art .art-card {
+  border-color: #6a659766;
+  box-shadow: 0 16px 48px #080c202e;
+}
+.login-art .art-card.first {
+  background: #33283f;
+  color: #f4d8e4;
+}
+.login-art .dot.coral {
+  background: #ffa99e;
+}
+.login-art .mini {
+  color: #e2b5ce;
+}
+.login-art .art-card.second {
+  background: #292b50;
+  color: #ddd6ff;
+}
+.login-art .art-card.second svg {
+  color: #c0a7ff;
+}
+.login-art .art-card.third {
+  background: #203b3b;
+  color: #c0e9dc;
+}
+.login-art .art-card.third svg {
+  color: #7cdeb5;
+}
+
+/* Workspace accents share the sign-in page's blue, violet, and teal palette. */
+.app-shell {
+  --focus: #b6a5ff;
+  background: radial-gradient(ellipse at 85% 0%, #30234a30, transparent 45%), #11151b;
+}
+.app-shell .sidebar {
+  background: linear-gradient(180deg, #191c30, #111720 75%);
+  border-right: 1px solid #30354c;
+}
+.app-shell .brand-mark {
+  background: linear-gradient(135deg, #8cb7ff, #bda3ff);
+  color: #171d35;
+}
+.app-shell .brand-period,
+.app-shell .eyebrow,
+.app-shell .accent-icon {
+  color: #b6a5ff;
+}
+.app-shell .nav-link:hover {
+  background: #262a43;
+}
+.app-shell .nav-link.active {
+  background: #343052;
+  color: #e5dcff;
+  box-shadow: inset 3px 0 0 #b6a5ff;
+}
+.app-shell .nav-count {
+  background: #2b3a56;
+  color: #bbd4ff;
+}
+.app-shell .security-note {
+  background: #1b302d;
+  border-color: #35544a;
+}
+.app-shell .security-note svg {
+  color: #7cdeb5;
+}
+.app-shell .logout:hover {
+  color: #d7c9ff;
+}
+.app-shell .topbar {
+  background: #191e2c;
+  border-bottom-color: #30354c;
+}
+.app-shell .avatar {
+  background: #393052;
+  color: #e2d5ff;
+}
+.app-shell .primary-button {
+  background: linear-gradient(110deg, #9bc1ff, #c3adff);
+  color: #171d35;
+}
+.app-shell .primary-button:hover {
+  background: linear-gradient(110deg, #b5d1ff, #d3c2ff);
+}
+.app-shell .text-button,
+.app-shell .review-back {
+  color: #b4caff;
+}
+.app-shell .outline-button {
+  border-color: #56618c;
+  color: #c8d3ff;
+  background: #222a40;
+}
+.app-shell .outline-button:hover:not(:disabled),
+.app-shell .icon-button:hover:not(:disabled) {
+  background: #303955;
+  border-color: #9babdf;
+}
+.app-shell .stat-card:nth-child(1) {
+  background: linear-gradient(135deg, #202d45, #1b2028);
+  border-color: #354d72;
+}
+.app-shell .stat-card:nth-child(1) .stat-icon {
+  background: #2d4264;
+  color: #aaccff;
+}
+.app-shell .stat-card:nth-child(2) {
+  background: linear-gradient(135deg, #39292f, #1b2028);
+  border-color: #67404a;
+}
+.app-shell .stat-card:nth-child(2) .stat-icon {
+  background: #50323b;
+  color: #ffb7ac;
+}
+.app-shell .stat-card:nth-child(3) {
+  background: linear-gradient(135deg, #302a48, #1b2028);
+  border-color: #51446f;
+}
+.app-shell .stat-card:nth-child(3) .stat-icon {
+  background: #403459;
+  color: #d3bbff;
+}
+.app-shell .sender-icon {
+  background: #28374d;
+  color: #b2d2ff;
+}
+.app-shell .review-row:hover,
+.app-shell .inbox-select-row:hover,
+.app-shell .job-row:hover {
+  background: #242c40;
+}
+.app-shell .review-row.chosen,
+.app-shell .inbox-select-row.chosen,
+.app-shell .job-row.selected {
+  background: #2b304c;
+  box-shadow: inset 3px 0 0 #b6a5ff;
+}
+.app-shell .draft-workspace {
+  background: #222538;
+  border-color: #494368;
+}
+.app-shell .draft-workspace h4 {
+  color: #d4c3ff;
+}
+.app-shell .draft-editor textarea:focus {
+  outline-color: var(--focus);
+}
+.app-shell .review-coverage > div {
+  background: linear-gradient(90deg, #78cbb4, #a6b8ff);
+}
+.app-shell .review-running {
+  background: #262d48;
+  border-color: #465384;
+  color: #cad6ff;
+}
+.app-shell .metrics-stat {
+  background: linear-gradient(135deg, #232d3e, #222832);
+  border-color: #3b4c67;
+}
+.app-shell .metrics-stat strong {
+  color: #b6d4ff;
+}
+
+.calendar-availability {
+  margin-top: 22px;
+  padding: 20px;
+  background: #202c32;
+  border: 1px solid #37535b;
+  border-radius: 8px;
+}
+.calendar-availability h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  color: #b0e3d8;
+  font-size: 15px;
+}
+.calendar-availability p,
+.calendar-result li,
+.calendar-result summary {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.calendar-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 16px;
+  align-items: end;
+  margin: 18px 0 12px;
+}
+.calendar-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  min-width: 0;
+}
+.calendar-form input,
+.calendar-form select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+}
+.calendar-form .outline-button {
+  width: auto;
+  margin: 0;
+  min-height: 40px;
+}
+.calendar-hint {
+  color: var(--ink-muted);
+  margin: 12px 0 0;
+}
+.calendar-result {
+  margin-top: 18px;
+  border-top: 1px solid #37535b;
+  padding-top: 8px;
+}
+.calendar-result h5 {
+  font-size: 13px;
+  margin: 16px 0 8px;
+}
+.calendar-result ul {
+  list-style: disc;
+  padding-left: 22px;
+  margin: 8px 0 16px;
+}
+.calendar-result summary {
+  cursor: pointer;
+}
+.calendar-availability a {
+  color: #b4caff;
+  text-decoration: underline;
+}

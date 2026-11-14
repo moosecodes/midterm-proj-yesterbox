@@ -310,10 +310,10 @@ function App() {
         {(
           [
             ['overview', LayoutDashboard, 'Overview'],
-            ['inbox', Inbox, 'Inbox'],
             ['review', Sparkles, 'Draft queue'],
-            ['jobs', Clock3, 'Assessment jobs'],
+            ['inbox', Inbox, 'Inbox'],
             ['metrics', Activity, 'Metrics'],
+            ['jobs', Clock3, 'Jobs'],
           ] as const
         ).map(([id, Icon, label]) => (
           <button
@@ -364,7 +364,7 @@ function App() {
                   : view === 'review'
                     ? 'Draft queue'
                     : view === 'jobs'
-                      ? 'Assessment jobs'
+                      ? 'Jobs'
                       : 'Metrics'}
             </strong>
           </div>
@@ -392,7 +392,9 @@ function App() {
         <div className="content">
           <div className="heading-row">
             <div>
-              <p className="eyebrow">YESTERBOX / {view === 'review' ? 'DRAFTS' : view.toUpperCase()}</p>
+              <p className="eyebrow">
+                YESTERBOX / {view === 'review' ? 'DRAFTS' : view.toUpperCase()}
+              </p>
               <h1>
                 {view === 'overview'
                   ? 'A clearer way to start.'
@@ -401,7 +403,7 @@ function App() {
                     : view === 'review'
                       ? 'Your draft queue.'
                       : view === 'jobs'
-                        ? 'Assessment history.'
+                        ? 'Job history.'
                         : 'Operational metrics.'}
               </h1>
               <p className="subtitle">
@@ -561,7 +563,7 @@ function App() {
               <section className="panel">
                 <div className="panel-title">
                   <div>
-                    <h2>Recent assessment jobs</h2>
+                    <h2>Recent jobs</h2>
                     <p>Most recent 25 assessments</p>
                   </div>
                   <span className="record-count">{jobs.length} jobs</span>

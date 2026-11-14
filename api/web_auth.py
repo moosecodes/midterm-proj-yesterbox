@@ -18,6 +18,8 @@ from api.account_store import (
 )
 from api import session_store, oauth_state_store
 
+from api.calendar_scopes import CALENDAR_SCOPES
+
 router = APIRouter(prefix="/auth", tags=["web-auth"])
 SCOPES = [
     "openid",
@@ -25,6 +27,7 @@ SCOPES = [
     "https://www.googleapis.com/auth/userinfo.profile",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
+    *CALENDAR_SCOPES,
 ]
 
 

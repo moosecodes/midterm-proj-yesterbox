@@ -1,3 +1,13 @@
+export type CalendarAvailabilityResult = {
+  checked_at: string
+  calendar_count: number
+  start: string
+  end: string
+  duration_minutes: number
+  busy: { start: string; end: string }[]
+  available: { start: string; end: string }[]
+  more_available: boolean
+}
 export type Session = {
   authenticated: boolean
   user_id: string
@@ -147,6 +157,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  async calendarAvailability(start: string, end: string, durationMinutes: number) {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    return request<CalendarAvailabilityResult>('/api/v2/calendar/availability', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      body: JSON.stringify({ start, end, duration_minutes: durationMinutes }),
+    })
+  },
   me: () => request<Session>('/auth/me'),
   metrics: () => request<OperationalMetrics>('/api/v2/metrics'),
   inbox: () => request<Inbox>('/api/v2/inbox'),

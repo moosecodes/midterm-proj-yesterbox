@@ -49,6 +49,10 @@ flowchart LR
 | Infrastructure | Docker Compose, unprivileged API/worker containers, Caddy TLS, encrypted remote backups |
 | Privacy | Google disconnect, account export, feature-flagged operator-approved deletion and version-aware recovery |
 
+## Google Calendar availability
+
+Draft Queue can check all calendars owned by the signed-in Google account and show free windows for a selected meeting duration. This read-only check uses free/busy data, requires additional Google consent, and does not create events or automatically add times to replies. See [Calendar setup and limitations](docs/GOOGLE_CALENDAR.md).
+
 ## AI and product-safety design
 
 - Email bodies are untrusted input. The AI pipeline validates structured output and attempts bounded recovery from malformed responses.

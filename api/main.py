@@ -222,3 +222,6 @@ if os.getenv("YESTERBOX_MULTIUSER") == "1":
 
     from api.metrics import install_metrics
     install_metrics(app)
+
+    from api.calendar_availability import router as calendar_router
+    app.include_router(calendar_router)
