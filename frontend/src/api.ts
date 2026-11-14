@@ -4,7 +4,7 @@ export type DisconnectResult = { connected: false; google_revocation: 'confirmed
 export type Message = { message_id: string; date_received: string; sender: string; subject: string }
 export type MessageDetail = { message_id: string; sender: string; recipient: string; subject: string; date: string; body_text: string; truncated: boolean; has_attachments: boolean }
 export type Inbox = { account: string; count: number; messages: Message[] }
-export type Assessment = { message_id: string; category: string; priority: string; needs_reply: boolean; summary: string; recommended_action: string; deadline: string | null }
+export type Assessment = { message_id: string; category: string; priority: string; needs_reply: boolean; summary: string; recommended_action: string; deadline: string | null; body_truncated?: boolean }
 export type JobResult = { account: string; count: number; assessed: number; failed: number; assessments: Assessment[]; errors: unknown[] }
 export type Job = { id: string; kind: string; status: string; created_at: string; updated_at: string; error_code: string | null; attempts: number; result?: JobResult | null }
 

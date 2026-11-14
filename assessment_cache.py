@@ -17,7 +17,8 @@ from zoneinfo import ZoneInfo
 from email_assessment import validate_assessment
 
 
-CACHE_VERSION = "unified-assessment-prompt-2026-11-03-v2"
+# Bump whenever the prompt or the text shown to the model changes.
+CACHE_VERSION = "unified-assessment-prompt-2026-11-12-v3"
 DEFAULT_PATH = Path(__file__).resolve().parent / ".yesterbox_cache" / "assessments.sqlite3"
 LOCAL_TZ = ZoneInfo("America/Chicago")
 

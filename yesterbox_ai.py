@@ -63,13 +63,31 @@ def ask_ai(system_prompt, email_text):
     return content
 
 
+# Longest email body the assessor reads. Kept equal to the reply pipeline's
+# limit (api.message_detail._MAX_BODY_CHARS) so both features see the same text.
+ASSESSMENT_BODY_LIMIT = 25_000
+
+
+def body_exceeds_assessment_limit(row) -> bool:
+    """True when the assessor could only be shown the start of this email."""
+    return len(str(row["body"])) > ASSESSMENT_BODY_LIMIT
+
+
 def email_context(row):
-    return (
+    body = str(row["body"])
+    context = (
         f"From: {row['sender']}\n"
         f"Received: {row['date_received']}\n"
         f"Subject: {row['subject']}\n"
-        f"Body:\n{str(row['body'])[:8000]}"
+        f"Body:\n{body[:ASSESSMENT_BODY_LIMIT]}"
     )
+    if len(body) > ASSESSMENT_BODY_LIMIT:
+        # Tell the model, so it does not present a partial reading as complete.
+        context += (
+            f"\n\n[Yesterbox note: this email is longer than the "
+            f"{ASSESSMENT_BODY_LIMIT:,} characters shown above. Assess only what is shown.]"
+        )
+    return context
 
 
 def classify_email(row):

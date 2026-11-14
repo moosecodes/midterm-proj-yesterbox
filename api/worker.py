@@ -24,8 +24,7 @@ def execute_assessment_job(user_id=None):
     if user_id is None:
         return inbox_assessments(service=service).model_dump(mode='json')
     # Existing validation path, but with credentials owned by the queued user.
-    from api.main import assessment_reader, AssessmentItem, AssessmentError
-    from email_assessment import validate_assessment
+    from api.main import assessment_reader, build_assessment_item, AssessmentError
     account, frame, raw_results = assessment_reader(service)
     success, failures = [], []
     for message_id in frame.index:
@@ -33,7 +32,7 @@ def execute_assessment_job(user_id=None):
         try:
             if value is None:
                 raise ValueError('No assessment')
-            success.append(AssessmentItem(message_id=str(message_id), **validate_assessment(value)).model_dump(mode='json'))
+            success.append(build_assessment_item(frame, message_id, value).model_dump(mode='json'))
         except (ValueError, TypeError):
             failures.append(AssessmentError(message_id=str(message_id)).model_dump(mode='json'))
     return {'account': account, 'count': len(frame), 'assessed': len(success), 'failed': len(failures), 'assessments': success, 'errors': failures}

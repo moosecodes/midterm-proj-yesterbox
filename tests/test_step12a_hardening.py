@@ -52,7 +52,7 @@ def test_cache_version_changed_after_prompt_revision():
     source = (ROOT / 'assessment_cache.py').read_text()
     tree = ast.parse(source)
     version = next(node.value.value for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == 'CACHE_VERSION' for target in node.targets))
-    assert version == 'unified-assessment-prompt-2026-11-03-v2'
+    assert version == 'unified-assessment-prompt-2026-11-12-v3'
     # Run only the pure key function to avoid external Gmail/OpenAI imports.
     key_fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'assessment_cache_key')
     import hashlib, json

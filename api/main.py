@@ -95,6 +95,22 @@ class AssessmentItem(BaseModel):
     summary: str
     recommended_action: str
     deadline: str | None = None
+    # True when the email was longer than the assessor reads, so this
+    # assessment is based on the beginning of the message only.
+    body_truncated: bool = False
+
+
+def build_assessment_item(frame, message_id, assessment) -> "AssessmentItem":
+    """Validate one model result and attach facts the model does not decide."""
+    from email_assessment import validate_assessment
+    from yesterbox_ai import body_exceeds_assessment_limit
+
+    validated = validate_assessment(assessment)
+    try:
+        truncated = bool(body_exceeds_assessment_limit(frame.loc[message_id]))
+    except (KeyError, TypeError, ValueError):
+        truncated = False
+    return AssessmentItem(message_id=str(message_id), body_truncated=truncated, **validated)
 
 
 class AssessmentError(BaseModel):
@@ -132,8 +148,6 @@ def assessment_reader(service):
 )
 def inbox_assessments(service=Depends(gmail_client)):
     """Read-only email triage. May incur LLM API charges on cache misses."""
-    from email_assessment import validate_assessment
-
     try:
         account, frame, raw_results = assessment_reader(service)
         successful = []
@@ -145,8 +159,7 @@ def inbox_assessments(service=Depends(gmail_client)):
                 failures.append(AssessmentError(message_id=ident))
                 continue
             try:
-                validated = validate_assessment(assessment)
-                successful.append(AssessmentItem(message_id=ident, **validated))
+                successful.append(build_assessment_item(frame, message_id, assessment))
             except (ValueError, TypeError):
                 failures.append(AssessmentError(message_id=ident))
     except HTTPException:

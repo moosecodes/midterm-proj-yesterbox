@@ -230,6 +230,7 @@ export default function ReviewQueue({ messages, assessments, assessmentDate, onI
           <h3>{selectedItem.message.subject}</h3>
           <span className={`priority ${selectedItem.assessment.priority.toLowerCase()}`}>{selectedItem.assessment.priority} priority</span>
           <dl><dt>AI summary</dt><dd>{selectedItem.assessment.summary}</dd><dt>Recommended action</dt><dd>{selectedItem.assessment.recommended_action}</dd><dt>Category</dt><dd>{selectedItem.assessment.category}</dd><dt>Deadline</dt><dd>{selectedItem.assessment.deadline || 'None detected'}</dd></dl>
+          {selectedItem.assessment.body_truncated && <p className="draft-notice" role="note">This email is longer than Yesterbox reads, so the assessment covers only the beginning. Read the full message before acting.</p>}
           {loading && <p className="review-footnote"><RefreshCw size={14}/> Loading original email…</p>}
           {error && <p className="reader-error"><AlertCircle size={15}/>{error}</p>}
           {localError && <p className="reader-error"><AlertCircle size={15}/>{localError}</p>}
