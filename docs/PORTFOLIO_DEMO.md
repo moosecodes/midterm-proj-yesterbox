@@ -28,4 +28,4 @@ Place sanitized images in `docs/screenshots/` only after reviewing them for pers
 - Describe isolation by authenticated internal user ID, local working-reply revisions, duplicate-save protections, and stale thread checks.
 - Walk through a structured response failure and show how the validation layer prevents unsupported claims from becoming a saved draft.
 - Distinguish mocked regression tests, synthetic evaluation input, real model benchmark results, and a verified production deployment.
-- Be transparent that live account deletion is feature-flagged until a recovery-authority operator flow is approved.
+- Be transparent that there is no in-app account deletion: users can disconnect Google and export their data.

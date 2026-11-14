@@ -14,15 +14,6 @@ anyio==4.16.0
     #   httpx2
     #   openai
     #   starlette
-boto3==1.44.3
-    # via
-    #   -c requirements.lock
-    #   -r requirements-offsite-registry.txt
-botocore==1.44.3
-    # via
-    #   -c requirements.lock
-    #   boto3
-    #   s3transfer
 certifi==2026.10.23
     # via
     #   -c requirements.lock
@@ -128,11 +119,6 @@ jiter==0.19.0
     # via
     #   -c requirements.lock
     #   openai
-jmespath==1.1.0
-    # via
-    #   -c requirements.lock
-    #   boto3
-    #   botocore
 numpy==2.4.6
     # via
     #   -c requirements.lock
@@ -210,7 +196,6 @@ pytest==9.2.0
 python-dateutil==2.9.0.post0
     # via
     #   -c requirements.lock
-    #   botocore
     #   pandas
 python-dotenv==1.2.4
     # via
@@ -227,10 +212,6 @@ requests-oauthlib==2.0.0
     #   google-auth-oauthlib
 ruff==0.17.5
     # via -r requirements-ci.in
-s3transfer==0.19.3
-    # via
-    #   -c requirements.lock
-    #   boto3
 six==1.17.0
     # via
     #   -c requirements.lock
@@ -272,7 +253,6 @@ uritemplate==4.2.0
 urllib3==2.8.0
     # via
     #   -c requirements.lock
-    #   botocore
     #   requests
 uvicorn==0.54.0
     # via

@@ -97,15 +97,13 @@ def record_response(response):
         if _matches_priced_model(priced_model, model) and pin is not None and pout is not None:
             cost = str((Decimal(incoming) * pin + Decimal(outgoing) * pout) / Decimal(1_000_000))
         owner, operation, job = scope
-        from api.account_store import account_write_scope
-        with account_write_scope(owner):
-            with _db() as con:
-                con.execute('''INSERT INTO openai_usage
-                (id,owner_id,operation,job_id,model,recorded_at,prompt_tokens,completion_tokens,estimated_usd)
-                VALUES (?,?,?,?,?,?,?,?,?)''', (
-                    str(uuid4()), owner, operation, job, model,
-                    datetime.now(timezone.utc).isoformat(), incoming, outgoing, cost,
-                ))
+        with _db() as con:
+            con.execute('''INSERT INTO openai_usage
+            (id,owner_id,operation,job_id,model,recorded_at,prompt_tokens,completion_tokens,estimated_usd)
+            VALUES (?,?,?,?,?,?,?,?,?)''', (
+                str(uuid4()), owner, operation, job, model,
+                datetime.now(timezone.utc).isoformat(), incoming, outgoing, cost,
+            ))
         return True
     except Exception:
         # Avoid raw exceptions that might carry provider metadata.

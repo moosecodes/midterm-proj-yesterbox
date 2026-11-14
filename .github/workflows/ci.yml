@@ -83,7 +83,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build production API image
         run: docker build -f deploy/Dockerfile -t yesterbox-api-ci .
-      - name: Verify runtime registry imports
+      - name: Verify the image can import the API and worker
         run: >-
-          docker run --rm --entrypoint python yesterbox-api-ci
-          -c "import boto3, tools.deletion_registry, tools.offsite_deletion_registry, tools.offline_deletion_checkpoint, tools.deletion_approval; print('Production imports: PASS')"
+          docker run --rm -e OPENAI_API_KEY=sk-image-check-placeholder
+          --entrypoint python yesterbox-api-ci
+          -c "import api.main, api.worker_monitor; print('Production imports: PASS')"

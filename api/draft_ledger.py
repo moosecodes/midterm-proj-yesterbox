@@ -62,12 +62,6 @@ def approvals_in_thread(user_id: str, thread_id: str):
 
 
 def reserve(user_id: str, thread_id: str, message_id: str) -> str | None:
-    from api.account_store import account_write_scope
-    with account_write_scope(user_id):
-        return _reserve_locked(user_id, thread_id, message_id)
-
-
-def _reserve_locked(user_id: str, thread_id: str, message_id: str) -> str | None:
     """Atomically lock one message; other pending/uncertain saves block the thread.
 
     The caller MUST verify that a new message follows prior saved replies and
@@ -89,13 +83,6 @@ def _reserve_locked(user_id: str, thread_id: str, message_id: str) -> str | None
 
 
 def reserve_update(user_id: str, thread_id: str, message_id: str,
-                   draft_id: str) -> str | None:
-    from api.account_store import account_write_scope
-    with account_write_scope(user_id):
-        return _reserve_update_locked(user_id, thread_id, message_id, draft_id)
-
-
-def _reserve_update_locked(user_id: str, thread_id: str, message_id: str,
                            draft_id: str) -> str | None:
     # Atomically reserve editing a previously saved, known Gmail draft.
     operation = uuid.uuid4().hex
@@ -145,16 +132,10 @@ def release(user_id: str, thread_id: str, operation_id: str) -> bool:
 
 
 def resolve_blocked(user_id: str, thread_id: str, draft_id: str | None, *, now=None) -> str | None:
-    from api.account_store import account_write_scope
-    with account_write_scope(user_id):
-        return _resolve_blocked_locked(user_id, thread_id, draft_id, now)
-
-
-def _resolve_blocked_locked(user_id, thread_id, draft_id, now):
     """Clear an uncertain (or long-abandoned pending) approval after a Gmail check.
 
     The caller MUST have just listed this conversation's Gmail drafts under
-    the account write fence. draft_id is the single draft found there, or
+    the per-conversation lock. draft_id is the single draft found there, or
     None when there is none. Returns 'adopted', 'released', or None when
     nothing is blocked or a write is still in flight.
     """

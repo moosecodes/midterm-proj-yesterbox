@@ -11,13 +11,11 @@ import sys
 REQUIRED = (
     'README.md', '.dockerignore', '.github/workflows/ci.yml',
     '.github/workflows/browser-e2e.yml',
-    'api/main.py', 'api/account_delete.py', 'api/tenant.py',
+    'api/main.py', 'api/tenant.py',
     'frontend/package.json', 'frontend/package-lock.json',
     'frontend/src/App.tsx', 'frontend/e2e/workflows.spec.ts',
     'deploy/Dockerfile', 'deploy/Dockerfile.edge', 'deploy/Caddyfile',
     'deploy/compose.production.yaml', 'deploy/deploy-production.sh',
-    'tools/deletion_registry.py', 'tools/offsite_deletion_registry.py',
-    'tools/offline_deletion_checkpoint.py', 'tools/deletion_approval.py',
     'evaluation/evaluate.py', 'evaluation/portfolio_synthetic_gold.jsonl',
     'docs/RELEASE_CHECKLIST.md',
 )

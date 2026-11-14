@@ -113,11 +113,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         claims = _verified_claims(credentials.id_token, credentials.client_id, nonce)
     except Exception as exc:
         raise HTTPException(401, "Google identity verification failed") from exc
-    from api.account_store import AccountDeletionInProgress
-    try:
-        user_id = get_or_create_user(claims["sub"])
-    except AccountDeletionInProgress as exc:
-        raise HTTPException(409, 'Account deletion is being completed') from exc
+    user_id = get_or_create_user(claims["sub"])
     # A consent run may omit a previously-issued refresh token. Preserve it
     # only for this *verified same Google user*, not for a different account.
     # A successful, verified Google consent round-trip is required to recover
@@ -174,8 +170,7 @@ def me(request: Request):
     record = session_store.resolve(request.session.get("sid"))
     if not record:
         raise HTTPException(401, "Not authenticated")
-    return {"authenticated": True, "user_id": record["user_id"],
-            "account_deletion_enabled": os.getenv("YESTERBOX_ENABLE_ACCOUNT_DELETION") == "1"}
+    return {"authenticated": True, "user_id": record["user_id"]}
 
 
 @router.get("/csrf")

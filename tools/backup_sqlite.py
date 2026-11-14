@@ -4,7 +4,6 @@ For a coordinated snapshot of all SQLite files, STOP API and worker first.
 This tool does not back up encryption keys or OAuth client configuration.
 """
 import argparse
-from contextlib import closing
 import hashlib
 import json
 import os
@@ -15,14 +14,6 @@ import sqlite3
 import stat
 import tempfile
 from datetime import datetime, timezone, timedelta
-
-# The production backup job mounts this directory at /tools and imports
-# backup_sqlite as a top-level module. The application and tests import it as
-# tools.backup_sqlite. Support both layouts without altering restore checks.
-if __package__:
-    from tools.deletion_registry import deleted_ids, seed_from_current_accounts
-else:
-    from deletion_registry import deleted_ids, seed_from_current_accounts
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / '.yesterbox_cache'
@@ -180,79 +171,9 @@ def verify_backup(snapshot):
 
 
 # Fixed ownership map: do not infer ownership in legacy/unowned tables.
-OWNER_TABLES = {
-    'accounts': (('users', 'id'), ('google_credentials', 'user_id')),
-    'jobs': (('jobs', 'owner_id'),),
-    'draft_ledger': (
-        ('draft_approvals', 'user_id'), ('draft_message_approvals', 'user_id'),
-        ('local_reply_previews', 'user_id'),
-    ),
-    'sessions': (('browser_sessions', 'user_id'),),
-    'usage': (('openai_usage', 'owner_id'), ('ai_budget_reservations', 'owner_id')),
-}
-
-
-def _assert_deletion_safe(db_dir, manifest, registry_path):
-    """Refuse staging old snapshots that would resurrect deleted users/data.
-
-    Registry is independent of the snapshot and must be retained across
-    disaster recovery. Never silently replace it with an empty registry.
-    """
-    ids = deleted_ids(registry=registry_path)  # Required, even when empty.
-    entries = manifest['databases']
-    if ids and 'accounts' not in entries:
-        raise ValueError('Restore lacks accounts database needed to preserve deletion tombstones')
-    if not ids:
-        return
-    for name, tables in OWNER_TABLES.items():
-        if name not in entries:
-            continue
-        source = Path(db_dir) / entries[name]['file']
-        with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as db:
-            db.execute('PRAGMA query_only=ON')
-            present = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if name == 'accounts':
-                if 'deleted_account_ids' not in present:
-                    raise ValueError('Restore lacks persistent deletion tombstones')
-                recorded = {row[0] for row in db.execute('SELECT user_id FROM deleted_account_ids')}
-                if not ids.issubset(recorded):
-                    raise ValueError('Restore would lose newer account deletion tombstones')
-            for table, owner_col in tables:
-                if table not in present:
-                    continue
-                # Fail closed on schema drift; never assume an unknown owner field.
-                columns = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
-                if owner_col not in columns:
-                    raise ValueError('Unexpected account ownership schema in restore')
-                for user_id in ids:
-                    if db.execute(f'SELECT 1 FROM {table} WHERE {owner_col}=? LIMIT 1',
-                                  (user_id,)).fetchone():
-                        raise ValueError('Restore would resurrect deleted account data')
-
-
-def stage_restore(snapshot, dest, *, deletion_registry, verify_offsite=False, offline_checkpoint_dir=None):
+def stage_restore(snapshot, dest):
     # Restore always stages into a new directory; never overwrites production files.
-    # Production staging requires an independently held signed checkpoint.
-    # Never infer 'no deletions' from an empty remote bucket after server loss.
-    production = os.environ.get('YESTERBOX_ENV') == 'production'
-    if production and offline_checkpoint_dir is None:
-        raise ValueError('Production restore requires independently held signed deletion checkpoints')
-    if verify_offsite or production or offline_checkpoint_dir is not None:
-        if __package__:
-            from tools.offsite_deletion_registry import reconcile_local_registry
-        else:
-            from offsite_deletion_registry import reconcile_local_registry
-        # Populate the local registry first. If remote history later changes,
-        # the local records still protect staging from resurrecting deleted IDs.
-        reconcile_local_registry(registry=deletion_registry)
-        if offline_checkpoint_dir is not None:
-            if __package__:
-                from tools.offline_deletion_checkpoint import verify_remote
-            else:
-                from offline_deletion_checkpoint import verify_remote
-            verify_remote(offline_checkpoint_dir)
     manifest = verify_backup(snapshot)
-    _assert_deletion_safe(Path(snapshot), manifest, deletion_registry)
     dest = Path(dest)
     if dest.exists() or dest.is_symlink():
         raise FileExistsError('Restore destination must not exist')
@@ -270,7 +191,6 @@ def stage_restore(snapshot, dest, *, deletion_registry, verify_offsite=False, of
             _verify_sqlite(target)
             if _hash(target) != info['sha256']:
                 raise ValueError('Staged restore checksum mismatch')
-        _assert_deletion_safe(staging, manifest, deletion_registry)
         shutil.copyfile(Path(snapshot) / 'manifest.json', staging / 'manifest.json')
         (staging / 'manifest.json').chmod(0o600)
         staging.rename(dest)
@@ -293,12 +213,6 @@ def main(argv=None):
     restore = sub.add_parser('restore-staging', help='Extract into new directory, never into live data')
     restore.add_argument('snapshot', type=Path)
     restore.add_argument('--dest', required=True, type=Path)
-    restore.add_argument('--deletion-registry', required=True, type=Path, help='Independent persistent registry, NOT from the old backup')
-    restore.add_argument('--verify-offsite', action='store_true', help='Require complete live Spaces registry reconciliation before staging')
-    restore.add_argument('--offline-checkpoint-dir', type=Path, help='Operator-held signed checkpoints and public key; mandatory for production staging')
-    seed = sub.add_parser('seed-deletion-registry', help='Initialize registry from TRUSTED current live accounts DB')
-    seed.add_argument('--current-accounts-db', type=Path, required=True)
-    seed.add_argument('--deletion-registry', type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == 'backup':
@@ -307,12 +221,9 @@ def main(argv=None):
         elif args.command == 'verify':
             manifest = verify_backup(args.snapshot)
             print(f"Verified {len(manifest['databases'])} SQLite databases")
-        elif args.command == 'restore-staging':
-            path = stage_restore(args.snapshot, args.dest, deletion_registry=args.deletion_registry, verify_offsite=args.verify_offsite, offline_checkpoint_dir=args.offline_checkpoint_dir)
-            print(f'Staged restore verified: {path}')
         else:
-            count = seed_from_current_accounts(args.current_accounts_db, registry=args.deletion_registry)
-            print(f'Deletion registry synchronized from trusted accounts DB: {count} IDs')
+            path = stage_restore(args.snapshot, args.dest)
+            print(f'Staged restore verified: {path}')
     except (OSError, ValueError, sqlite3.Error, KeyError, TypeError) as exc:
         print(f'Backup operation failed: {type(exc).__name__}: {exc}')
         return 1

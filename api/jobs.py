@@ -6,11 +6,9 @@ owner-scoped helpers; jobs without one belong to the legacy single-user mode.
 import json
 import os
 import sqlite3
-from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
-from api.account_store import AccountDeletionInProgress
 
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / '.yesterbox_cache' / 'api_jobs.sqlite3'
 MAX_ATTEMPTS = 3
@@ -62,7 +60,7 @@ def _db():
         if name not in columns:
             con.execute(f'ALTER TABLE jobs ADD COLUMN {name} {definition}')
     # Owner-scoped assessment cache (see api.assessment_store). It lives here
-    # so it shares this database's backup, export and deletion handling.
+    # so it shares this database's backup and export handling.
     con.execute('''CREATE TABLE IF NOT EXISTS assessment_cache (
         owner_id TEXT NOT NULL, cache_key TEXT NOT NULL,
         payload TEXT NOT NULL, created_utc INTEGER NOT NULL,
@@ -83,12 +81,9 @@ def _public(row, *, include_result=True):
 def create_job(*, owner_id=None):
     now = _iso(_now_dt())
     ident = str(uuid4())
-    from contextlib import nullcontext
-    from api.account_store import account_write_scope
-    with (account_write_scope(owner_id) if owner_id else nullcontext()):
-        with _db() as con:
-            con.execute('INSERT INTO jobs (id,kind,status,created_at,updated_at,next_run_at,owner_id) VALUES (?,?,?,?,?,?,?)',
-                        (ident, 'inbox_assessments', 'queued', now, now, now, owner_id))
+    with _db() as con:
+        con.execute('INSERT INTO jobs (id,kind,status,created_at,updated_at,next_run_at,owner_id) VALUES (?,?,?,?,?,?,?)',
+                    (ident, 'inbox_assessments', 'queued', now, now, now, owner_id))
     return get_job(ident)
 
 
@@ -146,64 +141,40 @@ def claim_next(*, with_token=False, now=None, owner_mode="legacy"):
     return (ident, token, row['owner_id']) if with_token and owner_mode == 'tenant' else ((ident, token) if with_token else ident)
 
 
-def _owner_for_job(ident):
-    with _db() as con:
-        row = con.execute('SELECT owner_id FROM jobs WHERE id=?', (ident,)).fetchone()
-    return row['owner_id'] if row else None
-
-
-def _owned_result_scope(ident):
-    """Return the account guard for a tenant result, or no guard for legacy.
-
-    The job update itself still requires its active claim token: if the row is
-    swept between this lookup and the UPDATE, it cannot be recreated.
-    """
-    from api.account_store import account_write_scope
-    owner_id = _owner_for_job(ident)
-    return account_write_scope(owner_id) if owner_id else nullcontext()
-
 def finish_job(ident, *, result=None, error_code=None, claim_token=None):
     status = 'failed' if error_code else 'completed'
     payload = json.dumps(result) if result is not None else None
-    try:
-        with _owned_result_scope(ident):
-            with _db() as con:
-                where = "id=? AND status='running'"
-                args = [ident]
-                if claim_token is not None:
-                    where += ' AND claim_token=?'
-                    args.append(claim_token)
-                cursor = con.execute(f'''UPDATE jobs SET status=?, result_json=?, error_code=?,
-                    lease_until=NULL, claim_token=NULL, updated_at=? WHERE {where}''',
-                    [status, payload, error_code, _iso(_now_dt()), *args])
-                if cursor.rowcount != 1:
-                    raise ValueError('Job was not running or lease was lost')
-    except AccountDeletionInProgress as exc:
-        raise ValueError('Job was not running or lease was lost') from exc
+    with _db() as con:
+        where = "id=? AND status='running'"
+        args = [ident]
+        if claim_token is not None:
+            where += ' AND claim_token=?'
+            args.append(claim_token)
+        cursor = con.execute(f'''UPDATE jobs SET status=?, result_json=?, error_code=?,
+            lease_until=NULL, claim_token=NULL, updated_at=? WHERE {where}''',
+            [status, payload, error_code, _iso(_now_dt()), *args])
+        if cursor.rowcount != 1:
+            raise ValueError('Job was not running or lease was lost')
     return get_job(ident)
 
 
 def retry_job(ident, *, claim_token, now=None):
     """Bounded exponential retry; error text never enters the database."""
     current_dt = now or _now_dt()
-    try:
-        with _owned_result_scope(ident):
-            with _db() as con:
-                con.execute('BEGIN IMMEDIATE')
-                row = con.execute('SELECT attempts FROM jobs WHERE id=? AND status=\'running\' AND claim_token=?',
-                                  (ident, claim_token)).fetchone()
-                if row is None:
-                    raise ValueError('Job was not running or lease was lost')
-                exhausted = row['attempts'] >= MAX_ATTEMPTS
-                delay = min(60 * (2 ** (row['attempts'] - 1)), 3600)
-                con.execute('''UPDATE jobs SET status=?, error_code=?, next_run_at=?,
-                    lease_until=NULL, claim_token=NULL, updated_at=? WHERE id=?''',
-                    ('failed' if exhausted else 'queued',
-                     'retry_exhausted' if exhausted else 'temporary_failure',
-                     None if exhausted else _iso(current_dt + timedelta(seconds=delay)),
-                     _iso(current_dt), ident))
-    except AccountDeletionInProgress as exc:
-        raise ValueError('Job was not running or lease was lost') from exc
+    with _db() as con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('SELECT attempts FROM jobs WHERE id=? AND status=\'running\' AND claim_token=?',
+                          (ident, claim_token)).fetchone()
+        if row is None:
+            raise ValueError('Job was not running or lease was lost')
+        exhausted = row['attempts'] >= MAX_ATTEMPTS
+        delay = min(60 * (2 ** (row['attempts'] - 1)), 3600)
+        con.execute('''UPDATE jobs SET status=?, error_code=?, next_run_at=?,
+            lease_until=NULL, claim_token=NULL, updated_at=? WHERE id=?''',
+            ('failed' if exhausted else 'queued',
+             'retry_exhausted' if exhausted else 'temporary_failure',
+             None if exhausted else _iso(current_dt + timedelta(seconds=delay)),
+             _iso(current_dt), ident))
     return get_job(ident)
 
 

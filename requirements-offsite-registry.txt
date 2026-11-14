@@ -1,2 +1,0 @@
-# DigitalOcean Spaces S3 client, used only by guarded account deletion/recovery.
-boto3>=1.35,<2

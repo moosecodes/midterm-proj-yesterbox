@@ -16,7 +16,7 @@ TARGET=(--python-version 3.11 --python-platform x86_64-manylinux_2_17 --no-heade
 # versions the production image installs.
 uv pip compile "${TARGET[@]}" "$@" --output-file requirements.lock \
   requirements.txt requirements-api.txt requirements-auth.txt \
-  requirements-web-auth.txt requirements-offsite-registry.txt
+  requirements-web-auth.txt
 uv pip compile "${TARGET[@]}" "$@" --constraint requirements.lock \
   --output-file requirements-ci.lock requirements-ci.in
 printf '\nGenerated requirements-ci.lock and requirements.lock; review and commit them.\n'

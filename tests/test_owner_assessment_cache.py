@@ -142,18 +142,6 @@ def test_disconnect_clears_cache_and_blocks_late_writes(monkeypatch):
     assert assessment_store.count_owner(owner) == 0
 
 
-def test_account_being_deleted_cannot_gain_cache_rows(monkeypatch):
-    owner = _account('sub-1')
-    cache = assessment_store.OwnerAssessmentCache(owner, MAILBOX)
-    assert account_store.mark_account_deleting(owner) is True
-    with pytest.raises(account_store.AccountDeletionInProgress):
-        cache.put('m0', _frame('one').loc['m0'], dict(VALID))
-    # assess_inbox treats that as a nonfatal cache failure.
-    calls = _counting(monkeypatch)
-    assert list(_run(_frame('one'), owner)) == ['m0'] and calls == ['m0']
-    assert assessment_store.count_owner(owner) == 0
-
-
 def test_old_rows_expire(monkeypatch):
     owner = _account('sub-1')
     _counting(monkeypatch)
@@ -173,13 +161,6 @@ def test_export_includes_only_this_owners_cached_assessments(monkeypatch):
     assert len(exported['cached_assessments']) == 2
     assert {item['assessment']['summary'] for item in exported['cached_assessments']} == {
         'Summary of m0.', 'Summary of m1.'}
-
-
-def test_deletion_covers_the_cache_table():
-    import inspect
-    from api import account_delete
-    source = inspect.getsource(account_delete)
-    assert source.count("('assessment_cache', 'owner_id')") == 2
 
 
 def test_worker_passes_the_authenticated_owner(monkeypatch):

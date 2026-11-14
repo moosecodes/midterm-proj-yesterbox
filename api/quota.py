@@ -56,12 +56,6 @@ def _init(db):
 
 
 def _reserve(owner_id, cost, daily, monthly):
-    from api.account_store import account_write_scope
-    with account_write_scope(owner_id):
-        return _reserve_locked(owner_id, cost, daily, monthly)
-
-
-def _reserve_locked(owner_id, cost, daily, monthly):
     path = Path(os.getenv('YESTERBOX_USAGE_DB', str(usage._DB_DEFAULT)))
     path.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)

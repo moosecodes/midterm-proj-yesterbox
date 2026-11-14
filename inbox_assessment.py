@@ -41,8 +41,8 @@ def assess_inbox(df, mailbox_email=None, owner_id=None):
     cache = None
     print("\n=== ASSESSING ALL FETCHED EMAILS ===")
 
-    # The legacy cache table has no owner_id, so it cannot participate in
-    # verified account deletion. In multi-user mode, never read or write it:
+    # The legacy cache table has no owner_id, so one account's results could
+    # not be told apart from another's. In multi-user mode, never read or write it:
     # use the owner-scoped store, and only for an authenticated owner.
     multiuser = os.getenv("YESTERBOX_MULTIUSER") == "1"
     caching = os.getenv("YESTERBOX_DISABLE_CACHE") != "1"

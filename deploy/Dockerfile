@@ -6,12 +6,6 @@ COPY requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
 # Copy only runtime code; never copy the complete build context.
 COPY api/ ./api/
-# api.account_delete imports this module at startup even while deletion is disabled.
-COPY tools/deletion_registry.py ./tools/deletion_registry.py
-COPY tools/offsite_deletion_registry.py ./tools/offsite_deletion_registry.py
-# #3K: public-key verification runtime; never copy private signing material.
-COPY tools/offline_deletion_checkpoint.py ./tools/offline_deletion_checkpoint.py
-COPY tools/deletion_approval.py ./tools/deletion_approval.py
 COPY *.py ./
 # Dedicated unprivileged application identity.
 RUN groupadd --gid 10001 yesterbox \

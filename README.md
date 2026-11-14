@@ -6,7 +6,7 @@
 
 Yesterbox helps users review recent Gmail, prioritize messages, extract requests and deadlines, and prepare editable reply drafts. **It never sends email automatically.** A user must explicitly review and save a Gmail *draft*; creating a Gmail draft is not sending a message.
 
-> **Release scope:** Google login, inbox review, AI assessments, editable working replies, explicit Gmail draft save/update, job history, account metrics, Google disconnect and account-data export are implemented in this source branch. The checkpoint-gated account-deletion backend is **disabled by default** and requires separate operator approval and production validation; do not advertise live account deletion until that rollout is complete. A source feature is not proof that it has been deployed to the live site.
+> **Release scope:** Google login, inbox review, AI assessments, editable working replies, explicit Gmail draft save/update, job history, account metrics, Google disconnect and account-data export are implemented in this source branch. In-app account deletion is not implemented; see Privacy and limitations. A source feature is not proof that it has been deployed to the live site.
 
 ## Product tour
 
@@ -36,7 +36,6 @@ flowchart LR
   Worker --> SQLite
   API --> Validator[Request extraction + semantic validation]
   Validator --> AI
-  API -. operator-gated deletion only .-> Registry[Versioned deletion registry / offline signed checkpoints]
 ```
 
 | Layer | Main technologies and safeguards |
@@ -47,7 +46,7 @@ flowchart LR
 | Jobs | SQLite-backed work queue, worker heartbeats, retries, quotas and usage accounting |
 | Drafts | Revisioned local working replies, stale-thread checks, duplicate protection, explicit Gmail draft save/update |
 | Infrastructure | Docker Compose, unprivileged API/worker containers, Caddy TLS, encrypted remote backups |
-| Privacy | Google disconnect, account export, feature-flagged operator-approved deletion and version-aware recovery |
+| Privacy | Google disconnect (revokes access and clears cached assessments) and account-data export |
 
 ## Google Calendar availability
 
@@ -59,7 +58,7 @@ Draft Queue can check all calendars owned by the signed-in Google account and sh
 - Suggested replies are advisory and must be checked for unsupported claims, missing requested items, recipients, and stale conversation state.
 - Draft creation/update requires explicit approval and includes checks designed to avoid duplicate drafts.
 - Gmail OAuth `gmail.compose` is technically broader than draft-only access; the **application** enforces the no-send boundary, not the OAuth scope alone.
-- Account deletion is not a normal one-click removal: when enabled, the initial request returns **202 Accepted** and disables access pending independent operator approval. Until that process has been validated operationally, **leave `YESTERBOX_ENABLE_ACCOUNT_DELETION=0`**.
+- There is no in-app account deletion. Disconnecting Google revokes Yesterbox's access, removes the stored credentials and clears cached assessments; job history, working replies and usage records remain until an operator removes them on request.
 - Prompts and message content may be shared with the OpenAI API. Use a separate demonstration mailbox; do not process regulated or confidential mail without an appropriate review.
 
 ## Reproduce the project locally
@@ -105,7 +104,7 @@ bash tools/verify_release_candidate.sh
 
 # Production API Docker image and imports (requires Docker)
 docker build -f deploy/Dockerfile -t yesterbox-release-check .
-docker run --rm --entrypoint python yesterbox-release-check -c "import boto3, tools.deletion_approval, tools.offsite_deletion_registry; print('Imports PASS')"
+docker run --rm -e OPENAI_API_KEY=sk-image-check-placeholder --entrypoint python yesterbox-release-check -c "import api.main, api.worker_monitor; print('Imports PASS')"
 ```
 
 The [CI workflow](.github/workflows/ci.yml) runs Python regressions, React tests and builds, and Docker import checks. The separate [browser workflow](.github/workflows/browser-e2e.yml) runs Playwright. Passing mocked tests **does not** prove real Google/OAuth operation, OpenAI quality, or production disaster recovery.

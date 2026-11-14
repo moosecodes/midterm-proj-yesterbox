@@ -4,5 +4,4 @@
 -r requirements-api.txt
 -r requirements-auth.txt
 -r requirements-web-auth.txt
--r requirements-offsite-registry.txt
 ruff==0.17.5
