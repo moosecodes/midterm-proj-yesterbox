@@ -240,6 +240,9 @@ test('Draft Queue loads prioritized reply recommendations', async ({ page }) => 
   await openReview(page)
   await expect(page.locator('.review-row')).toHaveCount(2)
   await selectReview(page, 'Approve the website')
+  // The original message is a collapsed <details>; its text is hidden until opened.
+  await expect(page.getByText('Original email body for mail-a')).toBeHidden()
+  await page.getByText('Original message (read-only)').click()
   await expect(page.getByText('Original email body for mail-a')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Generate suggested reply' })).toBeVisible()
   expect(mock.unexpected).toEqual([])
