@@ -516,11 +516,29 @@ export default function ReviewQueue({
                   {localError}
                 </p>
               )}
+              <button
+                className="outline-button review-open-inbox"
+                onClick={() => {
+                  if (
+                    !draftSafetyRef.current.isSaving() &&
+                    !savingLocal &&
+                    reply === lastStoredTextRef.current
+                  )
+                    onInbox(selectedItem.message.message_id)
+                }}
+                disabled={
+                  saving ||
+                  savingLocal ||
+                  (revision !== null && reply !== lastStoredTextRef.current)
+                }
+              >
+                Open in Inbox
+              </button>
               {detail && (
-                <div className="review-original">
-                  <strong>Original message (read-only)</strong>
+                <details className="review-original" key={selectedItem.message.message_id}>
+                  <summary>Original message (read-only)</summary>
                   <div>{detail.body_text || '(No plain-text content)'}</div>
-                </div>
+                </details>
               )}
               {detail?.truncated && (
                 <p className="draft-notice" role="alert">
@@ -657,24 +675,6 @@ export default function ReviewQueue({
                   </div>
                 )}
               </div>
-              <button
-                className="outline-button"
-                onClick={() => {
-                  if (
-                    !draftSafetyRef.current.isSaving() &&
-                    !savingLocal &&
-                    reply === lastStoredTextRef.current
-                  )
-                    onInbox(selectedItem.message.message_id)
-                }}
-                disabled={
-                  saving ||
-                  savingLocal ||
-                  (revision !== null && reply !== lastStoredTextRef.current)
-                }
-              >
-                Open in Inbox
-              </button>
               <p className="review-footnote">
                 Drafts are created only after your approval. Yesterbox never sends mail.
               </p>

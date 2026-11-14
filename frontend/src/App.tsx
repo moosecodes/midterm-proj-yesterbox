@@ -63,6 +63,9 @@ function App() {
   const [inbox, setInbox] = useState<InboxType | null>(null)
   const [jobs, setJobs] = useState<Job[]>([])
   const [selectedJob, setSelectedJob] = useState<Job | null>(null)
+  const [googleStatus, setGoogleStatus] = useState<'checking' | 'connected' | 'unavailable'>(
+    'checking',
+  )
   const [busy, setBusy] = useState(false)
   const [queueBusy, setQueueBusy] = useState(false)
   const [disconnectBusy, setDisconnectBusy] = useState(false)
@@ -91,7 +94,19 @@ function App() {
   const load = useCallback(async (silent = false) => {
     if (!silent) setBusy(true)
     try {
-      const [newInbox, history] = await Promise.all([api.inbox(), api.jobs()])
+      const [newInbox, history] = await Promise.all([
+        api.inbox().then(
+          (result) => {
+            setGoogleStatus('connected')
+            return result
+          },
+          (error: unknown) => {
+            setGoogleStatus('unavailable')
+            throw error
+          },
+        ),
+        api.jobs(),
+      ])
       setInbox(newInbox)
       setJobs(history.jobs)
       setError(null)
@@ -171,6 +186,7 @@ function App() {
     try {
       await api.logout()
       setSession(null)
+      setGoogleStatus('checking')
       setInbox(null)
       setJobs([])
       setSelectedJob(null)
@@ -191,6 +207,7 @@ function App() {
     try {
       const result = await api.disconnectGoogle()
       setSession(null)
+      setGoogleStatus('checking')
       setInbox(null)
       setJobs([])
       setSelectedJob(null)
@@ -351,8 +368,13 @@ function App() {
             </strong>
           </div>
           <div className="top-actions">
-            <span className="connected">
-              <span className="connected-dot" /> Google connected
+            <span className={`connected connection-${googleStatus}`} role="status">
+              <span className="connected-dot" aria-hidden="true" />
+              {googleStatus === 'connected'
+                ? 'Google connected'
+                : googleStatus === 'checking'
+                  ? 'Checking Google connection…'
+                  : 'Google connection unavailable'}
             </span>
             <button
               className="icon-button"
@@ -420,7 +442,56 @@ function App() {
             </div>
           )}
           {view === 'overview' && (
-            <>
+            <div className="overview-layout">
+              <section className="panel">
+                <div className="panel-title">
+                  <div>
+                    <h2>AI assessment</h2>
+                    <p>Latest processing activity</p>
+                  </div>
+                  <Sparkles size={20} className="accent-icon" />
+                </div>
+                {detailJob ? (
+                  <>
+                    <div className="assessment-head">
+                      <span className="status-pill completed">
+                        <CheckCircle2 size={15} /> Completed
+                      </span>
+                      <strong>{detailJob.result?.assessed ?? 0} analyzed</strong>
+                      <p>Last run {time(detailJob.updated_at)}</p>
+                    </div>
+                    <div className="assessment-metrics">
+                      <div>
+                        <strong>{high}</strong>
+                        <span>High priority</span>
+                      </div>
+                      <div>
+                        <strong>{replies}</strong>
+                        <span>Need response</span>
+                      </div>
+                      <div>
+                        <strong>{detailJob.result?.failed ?? 0}</strong>
+                        <span>Errors</span>
+                      </div>
+                    </div>
+                    <button
+                      className="outline-button"
+                      onClick={() => {
+                        setSelectedJob(detailJob)
+                        setView('jobs')
+                      }}
+                    >
+                      View assessment details <ArrowRight size={16} />
+                    </button>
+                  </>
+                ) : (
+                  <div className="assessment-empty">
+                    <Sparkles size={28} />
+                    <strong>No completed assessments yet</strong>
+                    <span>Run an assessment to get AI-powered summaries and priorities.</span>
+                  </div>
+                )}
+              </section>
               <div className="stat-grid">
                 <Stat
                   icon={<Mail size={20} />}
@@ -441,79 +512,28 @@ function App() {
                   detail="Your approval required"
                 />
               </div>
-              <div className="two-col">
-                <section className="panel">
-                  <div className="panel-title">
-                    <div>
-                      <h2>Recent messages</h2>
-                      <p>What landed in your inbox</p>
-                    </div>
-                    <button className="text-button" onClick={() => setView('inbox')}>
-                      View all <ArrowRight size={16} />
-                    </button>
+              <section className="panel">
+                <div className="panel-title">
+                  <div>
+                    <h2>Recent messages</h2>
+                    <p>What landed in your inbox</p>
                   </div>
-                  <div className="message-list">
-                    {(inbox?.messages || []).slice(0, 5).map((m) => (
-                      <MessageRow
-                        key={m.message_id}
-                        message={m}
-                        assessment={byId.get(m.message_id)}
-                      />
-                    ))}
-                    {inbox?.messages.length === 0 && <p className="empty">No recent messages.</p>}
-                  </div>
-                </section>
-                <section className="panel">
-                  <div className="panel-title">
-                    <div>
-                      <h2>AI assessment</h2>
-                      <p>Latest processing activity</p>
-                    </div>
-                    <Sparkles size={20} className="accent-icon" />
-                  </div>
-                  {detailJob ? (
-                    <>
-                      <div className="assessment-head">
-                        <span className="status-pill completed">
-                          <CheckCircle2 size={15} /> Completed
-                        </span>
-                        <strong>{detailJob.result?.assessed ?? 0} analyzed</strong>
-                        <p>Last run {time(detailJob.updated_at)}</p>
-                      </div>
-                      <div className="assessment-metrics">
-                        <div>
-                          <strong>{high}</strong>
-                          <span>High priority</span>
-                        </div>
-                        <div>
-                          <strong>{replies}</strong>
-                          <span>Need response</span>
-                        </div>
-                        <div>
-                          <strong>{detailJob.result?.failed ?? 0}</strong>
-                          <span>Errors</span>
-                        </div>
-                      </div>
-                      <button
-                        className="outline-button"
-                        onClick={() => {
-                          setSelectedJob(detailJob)
-                          setView('jobs')
-                        }}
-                      >
-                        View assessment details <ArrowRight size={16} />
-                      </button>
-                    </>
-                  ) : (
-                    <div className="assessment-empty">
-                      <Sparkles size={28} />
-                      <strong>No completed assessments yet</strong>
-                      <span>Run an assessment to get AI-powered summaries and priorities.</span>
-                    </div>
-                  )}
-                </section>
-              </div>
-            </>
+                  <button className="text-button" onClick={() => setView('inbox')}>
+                    View all <ArrowRight size={16} />
+                  </button>
+                </div>
+                <div className="message-list">
+                  {(inbox?.messages || []).slice(0, 5).map((m) => (
+                    <MessageRow
+                      key={m.message_id}
+                      message={m}
+                      assessment={byId.get(m.message_id)}
+                    />
+                  ))}
+                  {inbox?.messages.length === 0 && <p className="empty">No recent messages.</p>}
+                </div>
+              </section>
+            </div>
           )}
           {view === 'inbox' && (
             <InboxView
