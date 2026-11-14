@@ -127,8 +127,11 @@ class AssessmentResponse(BaseModel):
     errors: list[AssessmentError]
 
 
-def assessment_reader(service):
+def assessment_reader(service, owner_id=None):
     """Run existing validated assessment/cache pipeline with this account's identity.
+
+    owner_id (the authenticated internal account ID) enables that account's
+    own assessment cache in multi-user mode.
 
     Never drafts or sends. API response excludes email bodies and raw exceptions.
     """
@@ -137,7 +140,7 @@ def assessment_reader(service):
 
     account = get_gmail_profile(service)["emailAddress"]
     frame = inbox_reader(service)
-    results = assess_inbox(frame, mailbox_email=account)
+    results = assess_inbox(frame, mailbox_email=account, owner_id=owner_id)
     return account, frame, results
 
 

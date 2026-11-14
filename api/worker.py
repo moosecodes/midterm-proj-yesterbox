@@ -25,7 +25,7 @@ def execute_assessment_job(user_id=None):
         return inbox_assessments(service=service).model_dump(mode='json')
     # Existing validation path, but with credentials owned by the queued user.
     from api.main import assessment_reader, build_assessment_item, AssessmentError
-    account, frame, raw_results = assessment_reader(service)
+    account, frame, raw_results = assessment_reader(service, owner_id=user_id)
     success, failures = [], []
     for message_id in frame.index:
         value = raw_results.get(message_id)

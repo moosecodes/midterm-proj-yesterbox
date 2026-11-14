@@ -15,10 +15,12 @@ production process. Standalone CLI mode still caches as before. A future
 per-account assessment cache must use the authenticated internal user ID and
 must be included in account deletion, backups, and write fencing.
 
-**Trade-off:** multi-user assessments are recomputed rather than reused from
-this legacy SQLite cache. Expect additional LLM calls/cost until an owner-
-scoped replacement is available. This change does not erase Gmail messages,
-Gmail drafts, or job results.
+**Replacement:** multi-user mode now caches assessments per account in
+`api/assessment_store.py`. Rows carry the authenticated internal user ID, live
+in the jobs database (so they share its backups), are included in account
+export, and are removed on Google disconnect and account deletion. The legacy
+shared cache is still never read or written in multi-user mode. This change
+does not erase Gmail messages, Gmail drafts, or job results.
 
 ## Production retirement (separate, controlled operation)
 

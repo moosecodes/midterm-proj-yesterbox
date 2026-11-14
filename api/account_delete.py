@@ -27,6 +27,7 @@ def _remove_owned(con, table: str, column: str, user_id: str) -> int:
     """Only internal fixed table/column names, never client-supplied SQL."""
     assert (table, column) in {
         ('jobs', 'owner_id'),
+        ('assessment_cache', 'owner_id'),
         ('draft_approvals', 'user_id'),
         ('draft_message_approvals', 'user_id'),
         ('local_reply_previews', 'user_id'),
@@ -72,7 +73,7 @@ def _sweep_owned(user_id: str, *, receipt_sha256: str) -> dict[str, int]:
         # Account writes have a lock ordering of accounts -> owned database.
         # Delete both legacy and newer ledger records to prevent re-import.
         stores = (
-            (jobs._db, (('jobs', 'owner_id'),)),
+            (jobs._db, (('jobs', 'owner_id'), ('assessment_cache', 'owner_id'))),
             (draft_ledger._connection, (
                 ('draft_approvals', 'user_id'),
                 ('draft_message_approvals', 'user_id'),

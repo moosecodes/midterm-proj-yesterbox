@@ -61,6 +61,12 @@ def _db():
     for name, definition in additions.items():
         if name not in columns:
             con.execute(f'ALTER TABLE jobs ADD COLUMN {name} {definition}')
+    # Owner-scoped assessment cache (see api.assessment_store). It lives here
+    # so it shares this database's backup, export and deletion handling.
+    con.execute('''CREATE TABLE IF NOT EXISTS assessment_cache (
+        owner_id TEXT NOT NULL, cache_key TEXT NOT NULL,
+        payload TEXT NOT NULL, created_utc INTEGER NOT NULL,
+        PRIMARY KEY (owner_id, cache_key))''')
     con.commit()
     return con
 

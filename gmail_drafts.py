@@ -60,8 +60,11 @@ def get_existing_draft_threads(gmail_service=None):
     return thread_ids
 
 
-def assess_inbox(df, mailbox_email=None):
+def assess_inbox(df, mailbox_email=None, owner_id=None):
     """Assess every email; reuse valid same-day results when available.
+
+    owner_id is the authenticated internal account ID. In multi-user mode
+    results are cached only when it is given, in that account's own store.
 
     Cache failures are nonfatal: fall back to OpenAI. Invalid assessments
     are not cached and cannot become AI reply recommendations.
@@ -76,11 +79,17 @@ def assess_inbox(df, mailbox_email=None):
     print("\n=== ASSESSING ALL FETCHED EMAILS ===")
 
     # The legacy cache table has no owner_id, so it cannot participate in
-    # verified account deletion. In multi-user mode, never read or write it.
-    # Standalone CLI behavior remains unchanged; per-account caching must use
-    # a separately owner-scoped store with audited deletion semantics.
-    if (os.getenv("YESTERBOX_DISABLE_CACHE") != "1"
-            and os.getenv("YESTERBOX_MULTIUSER") != "1"):
+    # verified account deletion. In multi-user mode, never read or write it:
+    # use the owner-scoped store, and only for an authenticated owner.
+    multiuser = os.getenv("YESTERBOX_MULTIUSER") == "1"
+    caching = os.getenv("YESTERBOX_DISABLE_CACHE") != "1"
+    if caching and multiuser and owner_id and mailbox_email:
+        try:
+            from api.assessment_store import OwnerAssessmentCache
+            cache = OwnerAssessmentCache(owner_id, mailbox_email, model=MODEL)
+        except Exception as exc:
+            print(f"  Cache unavailable ({type(exc).__name__}); using live assessments.")
+    elif caching and not multiuser:
         try:
             mailbox = mailbox_email or get_gmail_service().users().getProfile(userId="me").execute()["emailAddress"]
             cache = AssessmentCache(mailbox, model=MODEL)
