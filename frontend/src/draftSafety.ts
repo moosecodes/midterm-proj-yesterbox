@@ -41,7 +41,11 @@ export function createDraftSafety() {
     finishSave(messageId: string): void {
       if (saving && selected === messageId) saving = false
     },
-    isSelected(messageId: string): boolean { return selected === messageId },
-    isSaving(): boolean { return saving },
+    isSelected(messageId: string): boolean {
+      return selected === messageId
+    },
+    isSaving(): boolean {
+      return saving
+    },
   }
 }

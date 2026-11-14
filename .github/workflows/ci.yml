@@ -64,6 +64,10 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install from lockfile
         run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Check formatting
+        run: npm run format:check
       - name: Run unit tests
         run: npm test
       - name: Run React integration tests

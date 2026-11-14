@@ -1,47 +1,148 @@
-export type Session = { authenticated: boolean; user_id: string; account_deletion_enabled?: boolean }
+export type Session = {
+  authenticated: boolean
+  user_id: string
+  account_deletion_enabled?: boolean
+}
 export type DeletionRequested = { pending_operator_approval: true }
-export type DisconnectResult = { connected: false; google_revocation: 'confirmed' | 'unverified' | 'not_applicable'; cancelled_jobs: number }
+export type DisconnectResult = {
+  connected: false
+  google_revocation: 'confirmed' | 'unverified' | 'not_applicable'
+  cancelled_jobs: number
+}
 export type Message = { message_id: string; date_received: string; sender: string; subject: string }
-export type MessageDetail = { message_id: string; sender: string; recipient: string; subject: string; date: string; body_text: string; truncated: boolean; has_attachments: boolean }
+export type MessageDetail = {
+  message_id: string
+  sender: string
+  recipient: string
+  subject: string
+  date: string
+  body_text: string
+  truncated: boolean
+  has_attachments: boolean
+}
 export type Inbox = { account: string; count: number; messages: Message[] }
-export type Assessment = { message_id: string; category: string; priority: string; needs_reply: boolean; summary: string; recommended_action: string; deadline: string | null; body_truncated?: boolean }
-export type JobResult = { account: string; count: number; assessed: number; failed: number; assessments: Assessment[]; errors: unknown[] }
-export type Job = { id: string; kind: string; status: string; created_at: string; updated_at: string; error_code: string | null; attempts: number; result?: JobResult | null }
+export type Assessment = {
+  message_id: string
+  category: string
+  priority: string
+  needs_reply: boolean
+  summary: string
+  recommended_action: string
+  deadline: string | null
+  body_truncated?: boolean
+}
+export type JobResult = {
+  account: string
+  count: number
+  assessed: number
+  failed: number
+  assessments: Assessment[]
+  errors: unknown[]
+}
+export type Job = {
+  id: string
+  kind: string
+  status: string
+  created_at: string
+  updated_at: string
+  error_code: string | null
+  attempts: number
+  result?: JobResult | null
+}
 
-export type DraftPreview = { message_id: string; to: string; subject: string; body: string; saved: false; stale_conversation: boolean; revision: number; synced?: boolean }
-export type DraftApproval = { thread_id: string; message_id: string; status: 'pending' | 'saved' | 'uncertain'; draft_id: string | null; approved_at: number; updated_at: number }
+export type DraftPreview = {
+  message_id: string
+  to: string
+  subject: string
+  body: string
+  saved: false
+  stale_conversation: boolean
+  revision: number
+  synced?: boolean
+}
+export type DraftApproval = {
+  thread_id: string
+  message_id: string
+  status: 'pending' | 'saved' | 'uncertain'
+  draft_id: string | null
+  approved_at: number
+  updated_at: number
+}
 export type GmailDraft = { draft_id: string; thread_id: string | null; message_id: string | null }
-export type DraftSaved = { saved: true; draft_id: string; thread_id: string; sent: false; updated?: boolean }
-export type DraftResolution = { thread_id: string; resolution: 'adopted' | 'released'; draft_id: string | null; sent: false }
+export type DraftSaved = {
+  saved: true
+  draft_id: string
+  thread_id: string
+  sent: false
+  updated?: boolean
+}
+export type DraftResolution = {
+  thread_id: string
+  resolution: 'adopted' | 'released'
+  draft_id: string | null
+  sent: false
+}
 export type LocalDraft = Omit<DraftPreview, 'saved'> & { synced: boolean; updated_at: number }
 export type LocalEdit = { message_id: string; revision: number; saved_locally: true }
 
 export type OperationalMetrics = {
-  sample_size: number; sample_limit: number; sample_truncated: boolean;
-  status_counts: { queued: number; running: number; completed: number; failed: number };
-  terminal_jobs: number; failure_rate: number | null;
-  last_24h_jobs: number; last_24h_failed: number; retrying_or_retried: number;
-  total_assessed_messages: number; total_failed_messages: number;
-  end_to_end_seconds: { p50: number | null; p95: number | null; count: number };
-  safe_error_codes: Record<string, number>;
+  sample_size: number
+  sample_limit: number
+  sample_truncated: boolean
+  status_counts: { queued: number; running: number; completed: number; failed: number }
+  terminal_jobs: number
+  failure_rate: number | null
+  last_24h_jobs: number
+  last_24h_failed: number
+  retrying_or_retried: number
+  total_assessed_messages: number
+  total_failed_messages: number
+  end_to_end_seconds: { p50: number | null; p95: number | null; count: number }
+  safe_error_codes: Record<string, number>
   token_usage: {
-    status: 'tracked' | 'no_recorded_calls'; scope: string;
-    calls: number; prompt_tokens: number; completion_tokens: number;
-    priced_calls: number; estimated_usd: number | null; fully_priced: boolean;
-    by_operation: { operation: string; model: string; calls: number; prompt_tokens: number;
-      completion_tokens: number; priced_calls: number; estimated_usd: number | null }[];
-  };
+    status: 'tracked' | 'no_recorded_calls'
+    scope: string
+    calls: number
+    prompt_tokens: number
+    completion_tokens: number
+    priced_calls: number
+    estimated_usd: number | null
+    fully_priced: boolean
+    by_operation: {
+      operation: string
+      model: string
+      calls: number
+      prompt_tokens: number
+      completion_tokens: number
+      priced_calls: number
+      estimated_usd: number | null
+    }[]
+  }
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message)
+  }
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, { ...init, credentials: 'same-origin', headers: { Accept: 'application/json', ...init.headers } })
+  const response = await fetch(path, {
+    ...init,
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json', ...init.headers },
+  })
   if (!response.ok) {
     let message = `${response.status} ${response.statusText}`
-    try { const data = await response.json() as { detail?: string }; if (typeof data.detail === 'string') message = data.detail } catch { /* preserve status */ }
+    try {
+      const data = (await response.json()) as { detail?: string }
+      if (typeof data.detail === 'string') message = data.detail
+    } catch {
+      /* preserve status */
+    }
     throw new ApiError(response.status, message)
   }
   return response.json() as Promise<T>
@@ -63,52 +164,74 @@ export const api = {
       throw err
     }
   },
-  async editLocalDraft(messageId: string, body: string, expectedRevision: number): Promise<LocalEdit> {
+  async editLocalDraft(
+    messageId: string,
+    body: string,
+    expectedRevision: number,
+  ): Promise<LocalEdit> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
     return request<LocalEdit>(`/api/v2/drafts/local/${encodeURIComponent(messageId)}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
       body: JSON.stringify({ body, expected_revision: expectedRevision }),
     })
   },
-  gmailDrafts: () => request<{ drafts: GmailDraft[]; next_page_available: boolean }>('/api/v2/drafts?limit=50'),
+  gmailDrafts: () =>
+    request<{ drafts: GmailDraft[]; next_page_available: boolean }>('/api/v2/drafts?limit=50'),
   async queueAssessments(): Promise<Job> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
-    return request<Job>('/api/v2/jobs/assessments', { method: 'POST', headers: { 'X-CSRF-Token': csrf_token } })
+    return request<Job>('/api/v2/jobs/assessments', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': csrf_token },
+    })
   },
   async previewDraft(messageId: string): Promise<DraftPreview> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
-    return request<DraftPreview>('/api/v2/drafts/preview', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token }, body: JSON.stringify({ message_id: messageId }) })
+    return request<DraftPreview>('/api/v2/drafts/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      body: JSON.stringify({ message_id: messageId }),
+    })
   },
   async saveDraft(messageId: string, body: string, revision?: number): Promise<DraftSaved> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
-    return request<DraftSaved>('/api/v2/drafts/save', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token }, body: JSON.stringify({ message_id: messageId, body, approved: true, revision }) })
+    return request<DraftSaved>('/api/v2/drafts/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      body: JSON.stringify({ message_id: messageId, body, approved: true, revision }),
+    })
   },
   async updateDraft(messageId: string, body: string, revision: number): Promise<DraftSaved> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
     return request<DraftSaved>('/api/v2/drafts/update', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
       body: JSON.stringify({ message_id: messageId, body, approved: true, revision }),
     })
   },
   async resolveDraft(threadId: string): Promise<DraftResolution> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
     return request<DraftResolution>('/api/v2/drafts/resolve', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
       body: JSON.stringify({ thread_id: threadId, checked_gmail: true }),
     })
   },
   async exportMyData(): Promise<Blob> {
     const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
     const response = await fetch('/api/v2/account/export', {
-      method: 'POST', credentials: 'same-origin',
+      method: 'POST',
+      credentials: 'same-origin',
       headers: { 'X-CSRF-Token': csrf_token, Accept: 'application/json' },
     })
     if (!response.ok) {
       let message = `${response.status} ${response.statusText}`
       try {
-        const data = await response.json() as { detail?: string }
+        const data = (await response.json()) as { detail?: string }
         if (typeof data.detail === 'string') message = data.detail
-      } catch { /* preserve HTTP error */ }
+      } catch {
+        /* preserve HTTP error */
+      }
       throw new ApiError(response.status, message)
     }
     return response.blob()

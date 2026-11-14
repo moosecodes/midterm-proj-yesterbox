@@ -82,6 +82,8 @@ ruff check .
 
 # React unit tests, React integration tests and production build
 cd frontend
+npm run lint
+npm run format:check
 npm test
 npm run test:ui
 npm run build
