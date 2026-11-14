@@ -2,7 +2,7 @@
 
 **A full-stack, human-in-the-loop AI assistant built with React, FastAPI, Python, and the Gmail API.**
 
-[Live application](https://yesterbox.moosecodes.net) · [Release checklist](docs/RELEASE_CHECKLIST.md) · [Demo script](docs/PORTFOLIO_DEMO.md)
+[Live application](https://yesterbox.moosecodes.net) · [Evaluation](docs/EVALUATION.md) · [Changelog](CHANGELOG.md) · [Release checklist](docs/RELEASE_CHECKLIST.md) · [Demo script](docs/PORTFOLIO_DEMO.md)
 
 Yesterbox helps users review recent Gmail, prioritize messages, extract requests and deadlines, and prepare editable reply drafts. **It never sends email automatically.** A user must explicitly review and save a Gmail *draft*; creating a Gmail draft is not sending a message.
 
@@ -20,7 +20,15 @@ Yesterbox helps users review recent Gmail, prioritize messages, extract requests
 
 ### Screenshots and demo
 
-See [docs/PORTFOLIO_DEMO.md](docs/PORTFOLIO_DEMO.md) for a reproducible walkthrough and a list of screenshots to capture from a **fictional/test mailbox**. Real inbox contents, OAuth tokens, and account identifiers should not appear in a public demo.
+All screenshots use a fictional test mailbox.
+
+![Overview: recent mail with AI priority and reply recommendations](docs/screenshots/overview.png)
+
+![Review queue: original message beside an editable draft that has not been sent](docs/screenshots/review-queue.png)
+
+![Metrics: assessment jobs, failure codes, usage and estimated cost](docs/screenshots/metrics.png)
+
+See [docs/PORTFOLIO_DEMO.md](docs/PORTFOLIO_DEMO.md) for a reproducible walkthrough. Real inbox contents, OAuth tokens, and account identifiers should not appear in a public demo.
 
 ## Architecture
 
@@ -72,7 +80,7 @@ python -m pip install -r requirements-ci.lock   # pinned runtime, test and lint 
 cd frontend && npm ci && cd ..
 ```
 
-For interactive use, configure your own Google OAuth **Web application** credentials (`credentials-web.json`) and private environment settings; copy `.env.example` to `.env`, fill it in, and run `python tools/check_local_setup.py`. **Do not commit or share OAuth JSON, API keys, `.env*`, checkpoint private keys, or SQLite databases.** For local development, start FastAPI and a worker using private settings and use `cd frontend && npm run dev` to proxy `/auth` and `/api` to `127.0.0.1:8000`. The legacy CLI (`python yesterbox.py`) requires separate Desktop OAuth configuration; see the source workflows for legacy commands.
+For interactive use, configure your own Google OAuth **Web application** credentials (`credentials-web.json`) and private environment settings; copy `.env.example` to `.env`, fill it in, and run `python tools/check_local_setup.py`. **Do not commit or share OAuth JSON, API keys, `.env*`, checkpoint private keys, or SQLite databases.** For local development, start FastAPI and a worker using private settings and use `cd frontend && npm run dev` to proxy `/auth` and `/api` to `127.0.0.1:8000`. The model is set with `YESTERBOX_MODEL` (default `gpt-6-luna`); `python -m tools.model_smoke_test` checks that your key and the model accept the request parameters Yesterbox sends.
 
 ## Quality gates
 
@@ -118,14 +126,25 @@ python3 -m evaluation.benchmark_phase25      # triage: dry run, prints worst-cas
 python3 -m evaluation.reply_eval             # reply drafting: dry run, prints worst-case cost
 ```
 
-Commands for the paid runs, what each check means, the limits of these numbers and the recorded results are in [docs/EVALUATION.md](docs/EVALUATION.md). **No score is published until a real run has completed** and the replies have been read.
+Commands for the paid runs, what each check means and the limits of these numbers are in [docs/EVALUATION.md](docs/EVALUATION.md). Latest recorded run, `gpt-6-luna`, 2026-11-14:
+
+| Stage | Cases | Result | Cost |
+|---|---|---|---|
+| Triage | 26 | all assessed; priority macro-F1 0.970; reply-needed F1 1.000; deadlines 100% exact | under $0.08 |
+| Reply drafting | 16 | all completed; request recall 100%; owner-input status 100%; 0 invented-text violations | $0.005 |
+
+Both sets are small and synthetic, and the gold labels were written by the author, so these numbers show that the pipeline works on known cases and are not an accuracy estimate for real mail. The reply set failed its recall gate on the first run (a formatting bug in model output); the fix and rerun are described in the evaluation document.
 
 ## Deployment and honest release status
 
-The live endpoint is `https://yesterbox.moosecodes.net`; this README describes **source capabilities**, not an independently verified live feature inventory. Before claiming full deployment, complete [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): fresh verified backup, Compose validation, test/build gates, database migration and rollback rehearsal, real OAuth/Gmail assessment and drafts-only smoke test, metrics and retention verification, and a tagged GitHub release. Account deletion should remain disabled unless its full operator process is approved.
+The live endpoint is `https://yesterbox.moosecodes.net`; this README describes **source capabilities**, not an independently verified live feature inventory. Before claiming full deployment, complete [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): fresh verified backup, Compose validation, test/build gates, database migration and rollback rehearsal, real OAuth/Gmail assessment and drafts-only smoke test, metrics and retention verification, and a tagged GitHub release.
 
 ## Project origins
 
-Yesterbox began as a Johns Hopkins Applied Generative AI coursework project and has evolved into a multi-user AI engineering portfolio application. The separate CLI entrypoints remain for educational and regression purposes; the React/FastAPI service is the primary portfolio presentation.
+Yesterbox began as a Johns Hopkins Applied Generative AI coursework project and has evolved into a multi-user AI engineering portfolio application. The original command-line tools have been removed; the React/FastAPI service is the only interface.
 
 **Limitations:** AI can make mistakes; draft recommendations are not authoritative. The project is not a substitute for audited enterprise mail handling, legal compliance review, or independent security certification.
+
+## Licence
+
+[MIT](LICENSE).

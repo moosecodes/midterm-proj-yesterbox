@@ -1,0 +1,56 @@
+# Changelog
+
+## 2.1.0 — review fixes (not yet deployed)
+
+Changes made after an engineering review of 2.0.0. Release 2.0.0 itself is
+described in `Yesterbox_2.0_Release_Notes.md`. Nothing in this section has been
+deployed or checked against the live site.
+
+### Fixed
+
+- **Budget failures are reported.** An exhausted AI budget used to produce a job
+  that "completed" with 0 messages assessed. It now fails with a specific code
+  that the UI explains.
+- **A rejected Gmail draft save no longer locks the thread.** A definite Gmail
+  rejection (400/401/403/404/413/429) releases the duplicate-protection
+  reservation. A thread stuck in an uncertain state can be unlocked after
+  checking Gmail (`POST /api/v2/drafts/resolve`).
+- **Long messages are flagged.** Bodies over 25,000 characters are truncated for
+  assessment and marked in the UI instead of being silently cut.
+- **Reply drafts survive placeholder formatting slips.** A model reply whose
+  placeholder broke the `[UPPER CASE]` format failed the whole preview. The
+  format is now repaired before validation, and rejected replies are logged by
+  field and error type, never by content.
+- **OAuth redirect misconfiguration is caught early.** Preflight and the
+  callback check that the redirect host matches the configured domain.
+- Smaller fixes: duplicate functions, dead code, stale docstrings, a UI status
+  that could never occur.
+
+### Changed
+
+- **Model:** `gpt-4o-mini` replaced by `gpt-6-luna`, chosen with one setting
+  (`YESTERBOX_MODEL`). Request parameters adapt to the model family;
+  `tools/model_smoke_test.py` checks a live key.
+- **Assessment cache is per account**, stored with the job data, included in
+  account export and cleared on disconnect. The shared legacy cache is no longer
+  used in multi-user mode.
+- **Deploy script** stops the worker during a deploy, restarts it after the API
+  is healthy, and says so loudly if it could not.
+- **Dependencies are locked** (`requirements.lock`, `requirements-ci.lock`); CI
+  installs from the lockfile and runs Ruff, ESLint and Prettier.
+- Tests no longer touch a developer's real `.yesterbox_cache`.
+
+### Removed
+
+- The legacy command-line tools and their tests. The web application is the
+  only supported interface.
+- The unfinished account-deletion feature, its operator tooling, and its
+  documentation. Users can disconnect Google and export their data; removing
+  remaining records is a manual operator task.
+- Stray scratch scripts and build artefacts.
+
+### Added
+
+- Reply-pipeline evaluation (`evaluation/reply_eval.py`, 16 synthetic cases,
+  spending cap) and recorded results in `docs/EVALUATION.md`.
+- MIT licence.

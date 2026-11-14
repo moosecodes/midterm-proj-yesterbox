@@ -9,15 +9,15 @@ Use a **separate fictional/test Gmail mailbox**; redact identifying details and 
 3. **01:15–02:30 — AI robustness.** Open a multi-request test email; show grounded request extraction, a generated preview, and explain validation and bounded corrective retry.
 4. **02:30–03:30 — Persistent working draft.** Edit, reload, regenerate, and demonstrate that saving updates the same Gmail draft ID rather than creating duplicates.
 5. **03:30–04:15 — Operations.** Show job progress, worker reliability metrics, usage/cost estimates, and account-scoped behavior.
-6. **04:15–05:00 — Engineering story.** Show the architecture diagram, automated tests, Docker deployment design, and feature-flagged privacy/disaster recovery controls.
+6. **04:15–05:00 — Engineering story.** Show the architecture diagram, automated tests, Docker deployment design, the evaluation results in `docs/EVALUATION.md`, and the backup and restore tooling.
 
 ## Screenshots to capture (after verification)
 
-- Login or overview (with fictional data)
+- Login or overview (with fictional data) — `docs/screenshots/overview.png`
 - Inbox with AI categories / priority
-- Draft queue, source email and draft preview
+- Draft queue, source email and draft preview — `docs/screenshots/review-queue.png`
 - Edited draft / Gmail draft saved state
-- Metrics dashboard and jobs list
+- Metrics dashboard and jobs list — `docs/screenshots/metrics.png`
 - CI checks and architecture diagram
 
 Place sanitized images in `docs/screenshots/` only after reviewing them for personal data. Update the README with links to **real captured media** rather than invented screenshots.

@@ -72,10 +72,27 @@ a measured baseline.
 
 ## 5. Recorded results
 
-Fill this in from the two report files after a real run. Do not publish a
-number that was not produced by a completed run.
+Produced by completed runs of the commands above. Dates are UTC.
 
-| Date (UTC) | Model | Stage | Cases | Key results | Gates | Cost |
+| Date | Model | Stage | Cases | Key results | Gates | Cost |
 |---|---|---|---|---|---|---|
-| _pending_ | | Triage | | coverage, priority macro-F1, reply F1, deadline exact | | |
-| _pending_ | | Reply drafting | | completion, request recall, status accuracy, forbidden text, over-extraction | | |
+| 2026-11-14 | gpt-6-luna | Triage | 26 | coverage 26/26; priority macro-F1 0.970; reply-needed F1 1.000; deadline exact 100% | no gates defined | under $0.08 (worst-case envelope; the run printed no actual cost) |
+| 2026-11-14 | gpt-6-luna | Reply drafting | 16 | completion 16/16; request recall 100%; status accuracy 100%; forbidden-text violations 0; over-extraction 0 | pass | $0.0051 of a $0.50 cap (45 calls) |
+
+### How the reply result was reached
+
+The first run of the reply evaluation **failed its recall gate**: 15 of 16
+cases completed and recall was 84.2% against an 85% gate. The log showed why:
+in two cases the model wrote a placeholder that broke the required
+`[UPPER CASE WORDS]` format, and the whole reply was rejected after two
+attempts. The same fault had been breaking draft previews in the running app.
+
+The fix repairs the format of a placeholder and its single occurrence in the
+reply text before validation (`repair_placeholder_format` in
+`api/reply_composer.py`), and logs a rejection by field and error type without
+including any content. The rerun passed every case.
+
+Read this result with that history in mind: the passing run came after a fix
+made while looking at this same 16-case set, so it shows the bug is gone, not
+how the pipeline would do on emails it has never been tuned against. The model
+is not deterministic, so a rerun can differ slightly.

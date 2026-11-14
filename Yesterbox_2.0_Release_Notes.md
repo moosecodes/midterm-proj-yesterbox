@@ -6,6 +6,8 @@ A deployed, multi-user AI-powered Gmail review and drafting application that com
 **Source:** https://github.com/moosecodes/midterm-proj-yesterbox  
 **Release commit:** `891b6d2`
 
+> This file describes release 2.0.0 as deployed at the commit above. Later changes are in [CHANGELOG.md](CHANGELOG.md) and have not been deployed or verified in production.
+
 ## Highlights
 
 - Google OAuth sign-in and Gmail inbox retrieval.
@@ -22,7 +24,7 @@ A deployed, multi-user AI-powered Gmail review and drafting application that com
 - Seven production Gmail acceptance checks passed, including login, AI assessment, draft generation, autosave, regeneration, and saving Gmail drafts without sending.
 - Public `/health` endpoint and frontend HTTP `200` verified on release `891b6d2`.
 - Post-deployment encrypted database backup, off-server upload, and download-integrity verification passed.
-- AI assessment benchmark: **report separately after the live benchmark is completed and reviewed**; no benchmark accuracy is claimed in these release notes.
+- No benchmark accuracy was claimed for 2.0.0. Evaluation results for the current source are in `docs/EVALUATION.md`.
 
 ## Technology
 
@@ -32,7 +34,7 @@ Python, FastAPI, React, TypeScript, OpenAI API, Google Gmail API, SQLite, Docker
 
 - This is a portfolio/educational application; AI classifications and drafts require human review.
 - Gmail is used for assessment and **draft-only** workflows. No automated sending is included.
-- Account deletion is **disabled in this release** pending separate operator-assisted activation and recovery sign-off; do not interpret the implemented deletion code as an available production feature.
+- Account deletion is **not available** in this release. Unfinished, disabled deletion code existed in the source at this commit and has since been removed (see the changelog).
 - Full independent production disaster-recovery restoration is not claimed; the encrypted backup and remote integrity checks have passed.
 
 For engineering details and demo guidance, see the repository README, `docs/PORTFOLIO_DEMO.md`, and `docs/RELEASE_CHECKLIST.md`.

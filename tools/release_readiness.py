@@ -18,7 +18,9 @@ REQUIRED = (
     'deploy/compose.production.yaml', 'deploy/deploy-production.sh',
     'evaluation/evaluate.py', 'evaluation/portfolio_synthetic_gold.jsonl',
     'evaluation/reply_eval.py', 'evaluation/reply_gold.jsonl', 'docs/EVALUATION.md',
-    'docs/RELEASE_CHECKLIST.md',
+    'docs/RELEASE_CHECKLIST.md', 'LICENSE', 'CHANGELOG.md',
+    'docs/screenshots/overview.png', 'docs/screenshots/review-queue.png',
+    'docs/screenshots/metrics.png',
 )
 
 

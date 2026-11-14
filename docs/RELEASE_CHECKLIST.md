@@ -7,12 +7,14 @@ This is an **operator checklist, not an automated deployment authorization**. Re
 - [ ] Pull or merge the final reviewed branch into `main` only after all required approvals; ensure a clean tree.
 - [ ] `bash tools/verify_release_candidate.sh` passes on the full checkout (Python, Node, Docker required).
 - [ ] `python3 -m pytest tests/ -q` passes on the intended commit.
-- [ ] `cd frontend && npm ci && npm test && npm run test:ui && npm run build` passes.
+- [ ] `ruff check .` passes.
+- [ ] `cd frontend && npm ci && npm run lint && npm run format:check && npm test && npm run test:ui && npm run build` passes.
 - [ ] Playwright Chromium browser suite passes (`npm run test:e2e`) against **mocked** APIs.
 - [ ] `docker build -f deploy/Dockerfile -t yesterbox-release-check .` passes and the API and worker modules import.
 - [ ] `python3 -m tools.release_readiness` reports source files present.
 - [ ] `python3 check_for_sending_code.py` and any other no-send contract checks pass.
-- [ ] The synthetic evaluation dataset validates. Record a **real** model-run report separately; do not present synthetic labels as model performance.
+- [ ] The synthetic evaluation datasets validate. Real-run results are recorded in `docs/EVALUATION.md`; rerun both evaluations after any change to prompts, the model or the reply pipeline, and do not present synthetic labels as model performance.
+- [ ] `LICENSE`, `CHANGELOG.md` and the three screenshots in `docs/screenshots/` are present and contain no personal data.
 - [ ] Check that secrets are not in tracked files, GitHub Actions output, screenshots, or the release archive.
 
 ## B. Production preparation — no destructive commands here
@@ -47,7 +49,7 @@ In-app account deletion is not part of this release. Users can disconnect Google
 | Release commit / tag | Pending |
 | Python + frontend + browser CI | Pending |
 | Docker / Compose validation | Pending |
-| Real model evaluation report | Pending |
+| Real model evaluation report | Recorded 2026-11-14 in `docs/EVALUATION.md` (gpt-6-luna; both gates passed) |
 | Production backup and rollback evidence | Pending |
 | Live Gmail drafts-only smoke test | Pending |
 | Release decision and operator | Pending |
