@@ -1,8 +1,9 @@
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-COPY requirements.txt requirements-api.txt requirements-auth.txt requirements-web-auth.txt requirements-offsite-registry.txt ./
-RUN pip install --no-cache-dir -r requirements.txt -r requirements-api.txt -r requirements-auth.txt -r requirements-web-auth.txt -r requirements-offsite-registry.txt
+# Exact pinned versions, the same ones CI tests (see tools/update_ci_lock.sh).
+COPY requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock
 # Copy only runtime code; never copy the complete build context.
 COPY api/ ./api/
 # api.account_delete imports this module at startup even while deletion is disabled.

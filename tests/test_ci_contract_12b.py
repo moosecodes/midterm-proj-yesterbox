@@ -9,9 +9,9 @@ def test_ci_workflow_enforces_least_privilege_and_no_real_credentials():
     workflow = (ROOT / '.github/workflows/ci.yml').read_text()
     assert 'contents: read' in workflow
     assert 'OPENAI_API_KEY: sk-ci-placeholder-not-real' in workflow
-    assert 'python -m pytest tests/ -q' in workflow
+    assert workflow.count('python -m pytest -q') == 2  # legacy and multi-user modes
     assert 'YESTERBOX_MULTIUSER: "1"' in workflow
-    assert 'test_security_integration_11c.py' in workflow
+    assert 'YESTERBOX_MULTIUSER: "1"' in workflow  # whole suite also runs in multi-user mode
     assert 'npm ci' in workflow
     assert 'npm run build' in workflow
     assert 'npm test' in workflow

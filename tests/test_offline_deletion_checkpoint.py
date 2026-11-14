@@ -1,7 +1,6 @@
 """Synthetic, entirely offline signed checkpoint tests; never call Spaces."""
 import hashlib
 import json
-from pathlib import Path
 
 import pytest
 from tools import offline_deletion_checkpoint as cp

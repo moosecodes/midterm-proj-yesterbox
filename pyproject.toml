@@ -1,0 +1,18 @@
+# Tooling configuration only. Yesterbox is run from a checkout, not installed
+# as a package, so there is deliberately no [project] table.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Tests must never depend on a developer's real configuration; see tests/conftest.py.
+filterwarnings = [
+    "ignore:Setting per-request cookies:DeprecationWarning",
+]
+
+[tool.ruff]
+target-version = "py311"
+extend-exclude = ["*.ipynb", "frontend"]
+
+[tool.ruff.lint]
+# Correctness rules only: undefined names, unused imports and variables, and
+# syntax errors. Style rules are not enforced because the codebase predates them.
+select = ["F", "E9"]

@@ -2,8 +2,6 @@
 
 All tests use an isolated SQLite DB; no Gmail or OpenAI calls.
 """
-import sqlite3
-from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException

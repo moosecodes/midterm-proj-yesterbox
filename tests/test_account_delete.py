@@ -359,7 +359,6 @@ def test_missing_signed_approval_never_deletes_data(env, monkeypatch):
 
 
 def test_expired_or_wrong_nonce_receipt_is_refused(env, monkeypatch):
-    import time
     client, alice, *_ = env
     monkeypatch.setenv('YESTERBOX_ENABLE_ACCOUNT_DELETION', '1')
     assert _delete(client, _login(client)).status_code == 202
@@ -495,7 +494,6 @@ def test_operator_cli_end_to_end_and_old_backup_restore_rejected(env, monkeypatc
     No network, Gmail, or production data is involved.
     """
     import getpass
-    import json
     import os
     from tools import backup_sqlite as backups
 

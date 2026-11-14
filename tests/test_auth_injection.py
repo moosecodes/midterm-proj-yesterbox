@@ -39,7 +39,6 @@ class AuthInjectionTests(unittest.TestCase):
 
     def test_explicit_service_is_not_replaced(self):
         supplied = Mock()
-        expected = Mock()
         supplied.users.return_value.messages.return_value.list.return_value.execute.return_value = {"messages": []}
         func = function_from("gmail_fetch.py", "fetch_emails", {
             "get_gmail_service": lambda: self.fail("default service must not be loaded"),

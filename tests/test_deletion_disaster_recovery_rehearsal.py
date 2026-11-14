@@ -2,7 +2,6 @@
 
 Run alongside #3H version-history tests before any deletion-feature activation.
 """
-from pathlib import Path
 import sqlite3
 
 import pytest

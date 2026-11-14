@@ -1,5 +1,4 @@
 import base64
-from pathlib import Path
 
 from deploy.readiness_11d import check_config, check_sources, load_dotenv
 

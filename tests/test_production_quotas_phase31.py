@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 import sqlite3
 from cryptography.fernet import Fernet
-from api import quota, usage
+from api import usage
 from api.preflight import check_production_config
 
 

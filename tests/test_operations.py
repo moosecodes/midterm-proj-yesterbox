@@ -1,9 +1,6 @@
-import os
-import sqlite3
-from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from api.operations import install_operations, record_heartbeat, worker_is_fresh, readiness
+from api.operations import install_operations, record_heartbeat, worker_is_fresh
 
 
 def test_worker_freshness(tmp_path, monkeypatch):

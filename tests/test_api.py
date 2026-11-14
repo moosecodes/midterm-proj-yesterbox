@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pandas as pd
 from fastapi.testclient import TestClient
-from api.main import app, gmail_client, inbox_reader
+from api.main import app, gmail_client
 
 
 class ApiTests(unittest.TestCase):

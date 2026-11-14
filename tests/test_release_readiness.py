@@ -1,4 +1,3 @@
-from pathlib import Path
 from tools.release_readiness import REQUIRED, check, main
 
 

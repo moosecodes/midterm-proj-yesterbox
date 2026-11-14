@@ -32,7 +32,9 @@ def test_dockerfile_copies_offsite_registry_and_installs_s3_client():
     root = Path(__file__).resolve().parents[1]
     dockerfile = (root / 'deploy' / 'Dockerfile').read_text()
     assert 'COPY tools/offsite_deletion_registry.py ./tools/offsite_deletion_registry.py' in dockerfile
-    assert 'requirements-offsite-registry.txt' in dockerfile
+    # The image installs the lockfile, which must carry the S3 client pin.
+    assert 'requirements.lock' in dockerfile
+    assert '\nboto3==' in (root / 'requirements.lock').read_text()
     assert 'boto3' in (root / 'requirements-offsite-registry.txt').read_text()
 
 

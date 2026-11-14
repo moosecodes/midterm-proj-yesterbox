@@ -1,6 +1,5 @@
 """Offline S3 emulation; never contacts production or the internet."""
 import io
-import json
 import sqlite3
 
 import pytest

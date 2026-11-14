@@ -3,8 +3,6 @@
 No Google API, Gmail, OpenAI, or production databases are accessed.
 The synthetic login route exists ONLY on the isolated test application.
 """
-import os
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest

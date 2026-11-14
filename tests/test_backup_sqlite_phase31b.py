@@ -1,6 +1,4 @@
 """No Gmail, OpenAI, or production files accessed by these tests."""
-import json
-import os
 import sqlite3
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
