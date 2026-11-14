@@ -58,7 +58,10 @@ def test_compose_logs_the_shape_of_a_rejected_reply(monkeypatch, caplog):
     from api import reply_composer
     from api.reply_planning import ReplyPlan
 
-    bad = '{"answers": [{"request_id": "R1", "text": "%s", "placeholder": ""}]}' % SECRET
+    bad = (
+        '{"answers": [{"request_id": "R1", "text": "%s", "placeholder": "[NOT IN TEXT]"}]}'
+        % SECRET
+    )
 
     def fake_completion(client, **kwargs):
         message = SimpleNamespace(content=bad)
@@ -74,5 +77,44 @@ def test_compose_logs_the_shape_of_a_rejected_reply(monkeypatch, caplog):
     text = caplog.text
     assert "attempt=2" in text
     assert "finish_reason=stop" in text
-    assert "answers.0.placeholder:string_pattern_mismatch" in text
+    assert "answers.0:value_error" in text
     assert SECRET not in text
+
+
+def _answers(placeholder, text):
+    import json
+
+    return json.dumps(
+        {"answers": [{"request_id": "R1", "text": text, "placeholder": placeholder}]}
+    )
+
+
+def test_repair_rewrites_punctuation_and_case_in_placeholder_and_text():
+    import json
+
+    from api.reply_composer import repair_placeholder_format
+
+    raw = _answers("[Who will present?]", "Finance section: [Who will present?]")
+    fixed = json.loads(repair_placeholder_format(raw))["answers"][0]
+    assert fixed["placeholder"] == "[WHO WILL PRESENT]"
+    assert fixed["text"] == "Finance section: [WHO WILL PRESENT]"
+    StructuredReply.model_validate_json(repair_placeholder_format(raw))
+
+
+def test_repair_turns_empty_placeholder_into_null():
+    import json
+
+    from api.reply_composer import repair_placeholder_format
+
+    fixed = json.loads(repair_placeholder_format(_answers("", "Done.")))
+    assert fixed["answers"][0]["placeholder"] is None
+
+
+def test_repair_leaves_valid_and_unfixable_replies_alone():
+    from api.reply_composer import repair_placeholder_format
+
+    valid = _answers("[ENTER RATE]", "Rate: [ENTER RATE]")
+    assert repair_placeholder_format(valid) == valid
+    missing = _answers("[Rate?]", "No placeholder in the text")
+    assert repair_placeholder_format(missing) == missing
+    assert repair_placeholder_format("not json") == "not json"

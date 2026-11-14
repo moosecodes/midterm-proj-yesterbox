@@ -260,6 +260,56 @@ Do not copy or refer to the previous response. Return JSON only.
 """
 
 
+_PLACEHOLDER_SHAPE = re.compile(r"^\[[A-Z][A-Z0-9 _/-]{2,100}\]$")
+
+
+def repair_placeholder_format(raw: str) -> str:
+    """Fix the typography of a placeholder, never its meaning.
+
+    The schema allows only `[UPPER CASE WORDS]` as a placeholder. Models
+    sometimes add punctuation ("[WHO PRESENTS?]"), use lower case, or send an
+    empty string instead of null. Rejecting the whole reply for that wastes two
+    calls, so the placeholder and its single occurrence in the answer text are
+    rewritten to the allowed form. Anything that is not clearly a placeholder
+    problem is returned untouched and fails validation as before.
+    """
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw
+    answers = data.get("answers") if isinstance(data, dict) else None
+    if not isinstance(answers, list):
+        return raw
+    changed = False
+    for answer in answers:
+        if not isinstance(answer, dict):
+            continue
+        placeholder = answer.get("placeholder")
+        if not isinstance(placeholder, str) or _PLACEHOLDER_SHAPE.match(placeholder):
+            continue
+        if not placeholder.strip():
+            answer["placeholder"] = None
+            changed = True
+            continue
+        words = re.sub(
+            r"[^A-Z0-9 _/-]", " ", placeholder.strip().strip("[]").upper()
+        )
+        words = re.sub(r"\s+", " ", words).strip()
+        if not words[:1].isalpha():
+            words = f"ENTER {words}".strip()
+        fixed = f"[{words[:100].strip()}]"
+        text = answer.get("text")
+        if (
+            _PLACEHOLDER_SHAPE.match(fixed)
+            and isinstance(text, str)
+            and text.count(placeholder) == 1
+        ):
+            answer["placeholder"] = fixed
+            answer["text"] = text.replace(placeholder, fixed)
+            changed = True
+    return json.dumps(data) if changed else raw
+
+
 _KNOWN_REPLY_FIELDS = frozenset(
     {"greeting", "answers", "closing", "request_id", "text", "placeholder"}
 )
@@ -364,7 +414,7 @@ def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
             if not response.choices or not response.choices[0].message.content:
                 raise ValueError("Empty structured composition response")
             structured = StructuredReply.model_validate_json(
-                response.choices[0].message.content
+                repair_placeholder_format(response.choices[0].message.content)
             )
         except ValueError as exc:
             import logging
