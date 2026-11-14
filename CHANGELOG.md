@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.1.1 — sign-in and dependency fixes (not yet deployed)
+
+### Fixed
+
+- **Unticking a Google permission no longer crashes sign-in.** Google lets users
+  untick individual permissions on the consent screen, and the OAuth library
+  raises an error when fewer scopes come back than were requested. The callback
+  did not catch it, so the user would have seen a server error. Calendar is now
+  optional: without it, sign-in works and only the availability check asks the
+  user to allow it. Without Gmail read or compose access, sign-in is refused
+  with a message that says what to allow. Failed token exchanges now return a
+  clear 400, or a 502 when Google cannot be reached, without echoing provider
+  text.
+
+### Security
+
+- **`cryptography` upgraded from 47.0.0 to 50.0.2.** `pip-audit` reported seven
+  advisories against 47.0.0 and no fixed release was installable because
+  `requirements-auth.txt` capped the package below 48. The cap is now
+  `>=50,<51`. Both lock files are regenerated; nothing else changed version.
+  The package encrypts stored Google tokens. A token encrypted under 47.0.0
+  decrypts under 50.0.2, so existing connections keep working.
+
 ## 2.1.0 — review fixes (deployed 2026-11-14)
 
 Changes made after an engineering review of 2.0.0. Release 2.0.0 itself is

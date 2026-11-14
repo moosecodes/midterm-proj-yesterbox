@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="Yesterbox API", version="2.1.0")
+app = FastAPI(title="Yesterbox API", version="2.1.1")
 
 from api.security_controls import install_security_controls
 
