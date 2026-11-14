@@ -44,14 +44,16 @@ In-app account deletion is not part of this release. Users can disconnect Google
 
 ## E. Evidence / release record
 
-| Item | Record after verification |
-| --- | --- |
-| Release commit / tag | Pending |
-| Python + frontend + browser CI | Pending |
-| Docker / Compose validation | Pending |
-| Real model evaluation report | Recorded 2026-11-14 in `docs/EVALUATION.md` (gpt-6-luna; both gates passed) |
-| Production backup and rollback evidence | Pending |
-| Live Gmail drafts-only smoke test | Pending |
-| Release decision and operator | Pending |
+Release 2.1.0, 2026-11-14. Times are UTC.
 
-**Nothing in this file indicates that the unchecked steps have been performed.**
+| Item | Record |
+| --- | --- |
+| Release commit / tag | `v2.1.0` at `a141a7e`. The first `v2.1.0` tag pointed at a commit whose browser tests failed (an out-of-date test); it was moved to the fix before anything was deployed. |
+| Python + frontend + browser CI | GitHub Actions on `a141a7e`: CI run 43616808662 and Browser E2E run 43616808652, both passed; Browser E2E on the `v2.1.0` tag also passed. |
+| Docker / Compose validation | `deploy/deploy-production.sh --dry-run` passed, then the real run built all three images, replaced api and edge, waited for API health, restarted the worker and passed the HTTPS check. |
+| Real model evaluation report | Recorded 2026-11-14 in `docs/EVALUATION.md` (gpt-6-luna; both gates passed) |
+| Production backup and rollback evidence | Backup taken immediately before deploy: `yesterbox-backup-20261114T164450678025Z` (8 databases, encrypted, uploaded, download-integrity verified, services restored). The running 2.0.0 images were tagged `rollback-891b6d2`. The rollback was not rehearsed. |
+| Live Gmail drafts-only smoke test | Operator-reported pass on 2026-11-14 with a designated test account: sign-in with the new Calendar consent, assessment, reply preview, edit and reload, regenerate, Gmail draft create and update without sending, Calendar availability check, account export. Google disconnect was not run on the production account. |
+| Release decision and operator | Released by the project owner on 2026-11-14 after the checks above. |
+
+Not done for this release: a rehearsed rollback, an independent full restore, a load or penetration test, and verification of the Gmail scopes with Google (the app is in Testing mode with four listed test users).

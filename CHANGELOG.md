@@ -1,10 +1,11 @@
 # Changelog
 
-## 2.1.0 — review fixes (not yet deployed)
+## 2.1.0 — review fixes (deployed 2026-11-14)
 
 Changes made after an engineering review of 2.0.0. Release 2.0.0 itself is
-described in `Yesterbox_2.0_Release_Notes.md`. Nothing in this section has been
-deployed or checked against the live site.
+described in `Yesterbox_2.0_Release_Notes.md`. Deployed to production on
+2026-11-14 from tag `v2.1.0`; see the release record in
+`docs/RELEASE_CHECKLIST.md`.
 
 ### Fixed
 

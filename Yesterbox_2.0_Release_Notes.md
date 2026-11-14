@@ -6,7 +6,7 @@ A deployed, multi-user AI-powered Gmail review and drafting application that com
 **Source:** https://github.com/moosecodes/midterm-proj-yesterbox  
 **Release commit:** `891b6d2`
 
-> This file describes release 2.0.0 as deployed at the commit above. Later changes are in [CHANGELOG.md](CHANGELOG.md) and have not been deployed or verified in production.
+> This file describes release 2.0.0 as deployed at the commit above. Later changes are in [CHANGELOG.md](CHANGELOG.md); 2.1.0 was deployed on 2026-11-14.
 
 ## Highlights
 
