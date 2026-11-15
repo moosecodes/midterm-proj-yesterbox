@@ -4,6 +4,8 @@
 #   deploy/deploy-production.sh --dry-run   run every read-only check, change nothing
 #   deploy/deploy-production.sh             deploy
 #
+# Run it as the deploy user, not with sudo: it calls sudo for Docker itself.
+#
 # The script owns the worker's lifecycle: a running worker is stopped before
 # the API is replaced and started again afterwards, on the new image. A job
 # that was in flight is not lost: its lease expires and the queue retries it.
@@ -21,6 +23,12 @@ fi
 
 DRY_RUN=false
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
+
+if [[ "$(id -u)" -eq 0 ]]; then
+  echo "ERROR: Run this as the deploy user, not with sudo or as root."
+  echo "       The script uses sudo for Docker itself, and git needs the deploy user's SSH key."
+  exit 1
+fi
 
 echo "==> Checking production environment"
 

@@ -76,7 +76,7 @@ Friendlier sign-in and connection errors, readable Metrics durations, and `gmail
 | --- | --- |
 | Release commit / tag | `v2.1.2` at `95a15b3` |
 | Python + frontend + browser CI | GitHub Actions on `95a15b3`: CI and Browser E2E both passed. |
-| Deploy | `deploy/deploy-production.sh --dry-run` passed, then the real run. Afterwards all three containers were up, the API container reported version 2.1.2, `import legacy.gmail_auth` worked in the image, and `/health` returned ok. The script runs `git fetch` as root, so the deploy key was supplied through `GIT_SSH_COMMAND`. |
+| Deploy | `deploy/deploy-production.sh --dry-run` passed, then the real run. Afterwards all three containers were up, the API container reported version 2.1.2, `import legacy.gmail_auth` worked in the image, and `/health` returned ok. It was run with `sudo`, which made `git fetch` run as root, so the deploy key was supplied through `GIT_SSH_COMMAND`. The script now refuses to run as root; run it as the deploy user. |
 | Backup and rollback evidence | Backup taken immediately before the deploy on 2.1.1 code: `yesterbox-backup-20261115T170847879555Z` (encrypted, uploaded, services restored). The running 2.1.1 images were tagged `rollback-6246772`. The rollback was not rehearsed. |
 | Live checks | Operator-reported: the Metrics page showed the median as `11.1s` and the p95 as `2h 21m`. Opening `/?auth_error=gmail_permissions` signed out removed the code from the address but showed no message that the operator could see; the message was rendered below the button in low-contrast text. Fixed in 2.1.3. |
 

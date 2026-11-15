@@ -49,6 +49,7 @@ def run(tmp_path):
     bin_dir, state = tmp_path / 'bin', tmp_path / 'state'
     bin_dir.mkdir(); state.mkdir()
     for name, body in (('git', GIT), ('sudo', SUDO),
+                       ('id', '#!/usr/bin/env bash\necho "${STUB_UID:-1000}"\n'),
                        ('curl', '#!/usr/bin/env bash\necho "curl $*" >> "$STUB_LOG"\n'),
                        ('sleep', '#!/usr/bin/env bash\nexit 0\n')):
         path = bin_dir / name
@@ -137,3 +138,10 @@ def test_missing_env_file_blocks_even_a_dry_run(run, tmp_path):
     result, calls, _ = run('--dry-run')
     assert result.returncode == 1 and 'Missing production environment file' in result.stdout
     assert calls == []
+
+
+def test_refuses_to_run_as_root(run):
+    result, calls, _ = run(STUB_UID='0')
+    assert result.returncode == 1
+    assert 'deploy user' in result.stdout
+    assert not calls
