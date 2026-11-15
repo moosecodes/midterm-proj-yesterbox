@@ -80,4 +80,16 @@ Friendlier sign-in and connection errors, readable Metrics durations, and `gmail
 | Backup and rollback evidence | Backup taken immediately before the deploy on 2.1.1 code: `yesterbox-backup-20261115T170847879555Z` (encrypted, uploaded, services restored). The running 2.1.1 images were tagged `rollback-6246772`. The rollback was not rehearsed. |
 | Live checks | Operator-reported: the Metrics page showed the median as `11.1s` and the p95 as `2h 21m`. Opening `/?auth_error=gmail_permissions` signed out removed the code from the address but showed no message that the operator could see; the message was rendered below the button in low-contrast text. Fixed in 2.1.3. |
 
-Not done for 2.1.0 or 2.1.1: a rehearsed rollback, an independent full restore, a load or penetration test, and verification of the Gmail scopes with Google (the app is in Testing mode with four listed test users).
+### Release 2.1.3, 2026-11-15
+
+Frontend only: the sign-in error is a visible notice above the button. No database or configuration changes. Times are UTC.
+
+| Item | Record |
+| --- | --- |
+| Release commit / tag | `v2.1.3` at `99dd662` |
+| Python + frontend + browser CI | GitHub Actions on `99dd662`: CI and Browser E2E both passed (operator-reported). |
+| Deploy | `deploy/deploy-production.sh --dry-run` passed, then the real run, which finished with "Deployment successful". The API container reported version 2.1.3 and `/health` returned ok (operator-reported). |
+| Backup and rollback evidence | No new backup: the same-day backup `yesterbox-backup-20261115T170847879555Z` and the `rollback-6246772` images from the 2.1.2 deploy were still current, and no data or API change was made. The rollback was not rehearsed. |
+| Live check | Operator-reported: signed out, `/?auth_error=gmail_permissions` showed the permission message on the login page and removed the code from the address. This closes the rough edge noted for 2.1.1 (refusal shown as raw JSON). |
+
+Not done for 2.1.0 to 2.1.3: a rehearsed rollback, an independent full restore, a load or penetration test, and verification of the Gmail scopes with Google (the app is in Testing mode with four listed test users).
