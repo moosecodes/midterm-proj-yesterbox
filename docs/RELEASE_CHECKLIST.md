@@ -68,4 +68,16 @@ Sign-in and dependency fixes only; no database or configuration changes. Times a
 | Backup and rollback evidence | Backup taken the same day, about 15 minutes before the deploy, on 2.1.0 code: `yesterbox-backup-20261114T171728296137Z` (8 databases, encrypted, uploaded, download-integrity verified, services restored). The running 2.1.0 images were tagged `rollback-a141a7e`. The rollback was not rehearsed. |
 | Live partial-consent sign-in test | Operator-reported on production, 2026-11-14. Signing in with the Calendar permission unticked succeeded and the app opened. A sign-in where Google reported only the identity scopes (no Gmail scopes) was refused with the message asking the user to leave the Gmail permissions ticked, before any token exchange. Not checked: the Calendar panel's wording after unticking. Known rough edge: the refusal is shown as a raw JSON error page, not inside the app. |
 
+### Release 2.1.2, 2026-11-15
+
+Friendlier sign-in and connection errors, readable Metrics durations, and `gmail_auth` plus the no-send guard moved into `legacy/`. No database or configuration changes. Times are UTC.
+
+| Item | Record |
+| --- | --- |
+| Release commit / tag | `v2.1.2` at `95a15b3` |
+| Python + frontend + browser CI | GitHub Actions on `95a15b3`: CI and Browser E2E both passed. |
+| Deploy | `deploy/deploy-production.sh --dry-run` passed, then the real run. Afterwards all three containers were up, the API container reported version 2.1.2, `import legacy.gmail_auth` worked in the image, and `/health` returned ok. The script runs `git fetch` as root, so the deploy key was supplied through `GIT_SSH_COMMAND`. |
+| Backup and rollback evidence | Backup taken immediately before the deploy on 2.1.1 code: `yesterbox-backup-20261115T170847879555Z` (encrypted, uploaded, services restored). The running 2.1.1 images were tagged `rollback-6246772`. The rollback was not rehearsed. |
+| Live checks | Operator-reported: the Metrics page showed the median as `11.1s` and the p95 as `2h 21m`. Opening `/?auth_error=gmail_permissions` signed out removed the code from the address but showed no message that the operator could see; the message was rendered below the button in low-contrast text. Fixed in 2.1.3. |
+
 Not done for 2.1.0 or 2.1.1: a rehearsed rollback, an independent full restore, a load or penetration test, and verification of the Gmail scopes with Google (the app is in Testing mode with four listed test users).

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.3 — make the sign-in message easy to see
+
+### Fixed
+
+- **The sign-in error is now a visible notice above the "Continue with Google"
+  button.** In 2.1.2 it appeared below the button in the same grey as the body
+  text, where it was easy to miss or fall below the fold on a short window.
+
 ## 2.1.2 — friendlier errors and a tidier layout
 
 ### Changed

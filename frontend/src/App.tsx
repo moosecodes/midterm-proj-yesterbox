@@ -283,17 +283,17 @@ function App() {
             Yesterbox uses AI to prioritize your Gmail inbox and surface the next best action. You
             stay in control.
           </p>
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
           <a className="primary-button wide" href="/auth/login">
             Continue with Google <ArrowRight size={18} />
           </a>
           <div className="login-safe">
             <ShieldCheck size={17} /> Read and assess only. Never sends email.
           </div>
-          {error && (
-            <p className="error-text" role="alert">
-              {error}
-            </p>
-          )}
           {connectionLost && (
             <button className="outline-button" onClick={() => window.location.reload()}>
               <RefreshCw size={15} /> Try again

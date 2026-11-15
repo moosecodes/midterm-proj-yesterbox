@@ -823,8 +823,14 @@ footer {
   color: #b5bdc9;
 }
 .login-panel .error-text {
-  margin: 14px 0 0;
+  margin: 0 0 18px;
   max-width: 440px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 138, 128, 0.5);
+  border-left-width: 4px;
+  border-radius: 10px;
+  background: rgba(255, 138, 128, 0.1);
+  color: #ffd9d5;
   line-height: 1.5;
 }
 .login-panel .outline-button {
