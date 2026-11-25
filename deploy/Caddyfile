@@ -20,3 +20,8 @@
         file_server
     }
 }
+
+# Other sites hosted on this droplet. Each one is a file in /opt/caddy-sites on
+# the host (mounted at /etc/caddy/sites), kept outside this git checkout so that
+# other projects never edit a tracked file. An empty directory is fine.
+import /etc/caddy/sites/*.caddy

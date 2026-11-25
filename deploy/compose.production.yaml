@@ -12,6 +12,7 @@ services:
       YESTERBOX_DOMAIN: ${YESTERBOX_DOMAIN:?Set YESTERBOX_DOMAIN}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/caddy-sites:/etc/caddy/sites:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
