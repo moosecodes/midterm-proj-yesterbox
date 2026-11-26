@@ -1,5 +1,8 @@
 """Local smoke-check for Yesterbox's Compose deployment; no auth required.
 
+Run it on the droplet. The default URL is the web service on loopback, which
+proxies /health and /ready to the API (the API's own port is not published).
+
 Exit codes: 0 = expected health and readiness, 1 = check failed.
 This checks only HTTP liveness/readiness, not Google or OpenAI availability.
 """
@@ -37,7 +40,7 @@ def inspect(base_url, timeout=5):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base-url", default="http://127.0.0.1:8000")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8080")
     args = parser.parse_args(argv)
     result = inspect(args.base_url)
     print(json.dumps(result, indent=2))

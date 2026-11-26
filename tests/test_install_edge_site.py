@@ -19,7 +19,7 @@ pytestmark = pytest.mark.skipif(shutil.which('bash') is None, reason='bash requi
 
 SUDO = r'''#!/usr/bin/env bash
 # Called as: sudo docker ps --quiet --filter name=^/NAME$ --filter status=running
-#        or: sudo docker exec NAME caddy validate|reload --config FILE
+#        or: sudo docker exec NAME caddy validate|reload --config FILE --adapter caddyfile
 shift 1
 echo "docker $*" >> "$STUB_LOG"
 case "$1" in
@@ -41,38 +41,29 @@ def run(tmp_path):
     (tmp_path / 'deploy').mkdir()
     shutil.copy(SCRIPT, tmp_path / 'deploy' / 'install-edge-site.sh')
     shutil.copy(SITE, tmp_path / 'deploy' / 'yesterbox.caddy')
-    bin_dir, edge, sites = tmp_path / 'bin', tmp_path / 'edge', tmp_path / 'sites'
+    bin_dir, sites = tmp_path / 'bin', tmp_path / 'sites'
     bin_dir.mkdir(); sites.mkdir()
     sudo = bin_dir / 'sudo'
     sudo.write_text(SUDO)
     sudo.chmod(sudo.stat().st_mode | stat.S_IEXEC)
     log = tmp_path / 'calls.log'
 
-    def _run(edge_exists=True, running='edge-caddy-1', **env):
+    def _run(running='edge-caddy-1', **env):
         log.write_text('')
-        if edge_exists:
-            edge.mkdir(exist_ok=True)
         result = subprocess.run(
             ['bash', str(tmp_path / 'deploy' / 'install-edge-site.sh')],
             capture_output=True, text=True, timeout=30,
             env={**os.environ, 'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
                  'STUB_LOG': str(log), 'STUB_RUNNING': running,
-                 'YESTERBOX_EDGE_DIR': str(edge), 'YESTERBOX_SITES_DIR': str(sites), **env})
+                 'YESTERBOX_SITES_DIR': str(sites), **env})
         return result, log.read_text().splitlines()
 
     _run.installed = sites / 'yesterbox.caddy'
     return _run
 
 
-VALIDATE = 'docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile'
-RELOAD = 'docker exec edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile'
-
-
-def test_skips_until_the_droplet_edge_exists(run):
-    result, calls = run(edge_exists=False)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert 'does not exist yet' in result.stdout
-    assert calls == [] and not run.installed.exists()
+VALIDATE = 'docker exec edge-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile'
+RELOAD = 'docker exec edge-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile'
 
 
 def test_installs_validates_and_reloads(run):
@@ -87,16 +78,17 @@ def test_does_nothing_when_unchanged(run):
     run.installed.write_text(SITE.read_text())
     result, calls = run()
     assert result.returncode == 0 and 'up to date' in result.stdout
-    assert calls == []
+    assert not [call for call in calls if call.startswith('docker exec')]
 
 
 def test_container_name_is_configurable(run):
     result, calls = run(running='other-edge', YESTERBOX_EDGE_CONTAINER='other-edge')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert 'docker exec other-edge caddy reload --config /etc/caddy/Caddyfile' in calls
+    assert 'docker exec other-edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile' in calls
 
 
 def test_skips_when_the_edge_is_not_running(run):
+    # Before the cutover: the cutover installs the file itself.
     result, calls = run(running='')
     assert result.returncode == 0 and 'edge-caddy-1 is not running' in result.stdout
     assert not [call for call in calls if call.startswith('docker exec')]

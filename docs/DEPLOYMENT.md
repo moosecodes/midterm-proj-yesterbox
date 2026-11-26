@@ -71,184 +71,77 @@ The script builds and replaces `api` and `web`, restarts the worker, checks
 `https://<domain>/health`. Before changing anything it stops if the domain in
 `deploy/yesterbox.caddy` differs from `YESTERBOX_DOMAIN`.
 
-`install-edge-site.sh` copies `deploy/yesterbox.caddy` to
-`/opt/caddy-sites/yesterbox.caddy` when the two differ, runs
-`caddy validate` and `caddy reload` in `edge-caddy-1` (the `EDGE_CONTAINER`
-variable at the top of the script), and puts the previous file back if either
-fails. It skips the install, with a message, while `/opt/edge` does not exist,
-while `edge-caddy-1` is not running, or while Yesterbox's own edge
-(`deploy-edge-1`) is running. The old edge imports `/opt/caddy-sites` too, and
-it fails with `ambiguous site definition` if it sees the domain twice.
+`install-edge-site.sh` runs only while `edge-caddy-1` (the droplet edge) is
+running; otherwise it prints a message and skips. When the edge is running and
+`deploy/yesterbox.caddy` differs from `/opt/caddy-sites/yesterbox.caddy`, it
+installs the file, runs `caddy validate` and `caddy reload` in `edge-caddy-1`,
+and puts the previous file back if either fails. The container name is the
+`EDGE_CONTAINER` variable at the top of the script. It changes no other file
+in `/opt/caddy-sites`.
 
-It changes no other file in `/opt/caddy-sites`.
+No deploy installs the file before the cutover. Yesterbox's old edge
+(`deploy-edge-1`) imports `/opt/caddy-sites/*.caddy` too and already serves the
+domain, so a second copy would make it fail with `ambiguous site definition`,
+taking every site on the droplet down with it.
 
 ## Moving the edge out of Yesterbox
 
 This happens in two phases, so the other apps keep working throughout:
 
-- **Phase 1** (`edge-phase-1`): adds `web`, `deploy/web.Caddyfile`,
+- **Phase 1** (`edge-phase-1`) adds `web`, `deploy/web.Caddyfile`,
   `deploy/yesterbox.caddy` and `deploy/install-edge-site.sh`. Yesterbox's own
   `edge` service is unchanged and still serves all three domains. The API
   trusts both `172.30.77.10` (edge) and `172.30.77.11` (web).
-- **Phase 2** (`edge-phase-2`): removes the `edge` service, `deploy/Caddyfile`,
-  `deploy/Dockerfile.edge` and the `caddy-data`/`caddy-config` volume
-  declarations. The API trusts only `web`. The `frontend` network and its
-  `172.30.77.0/24` subnet stay, because Talent Match and the RAG chatbot
-  publish on its gateway, `172.30.77.1`.
+- **Phase 2** (`edge-phase-2`) removes the `edge` service, its ports and
+  mounts, `deploy/Caddyfile` and `deploy/Dockerfile.edge`. The API trusts only
+  `web`. The `frontend` network and its `172.30.77.0/24` subnet stay, because
+  Talent Match and the RAG chatbot publish on its gateway, `172.30.77.1`.
 
-Phase 2 does not delete the old certificate volume. Removing it from the Compose
-file means `docker compose down -v` can no longer touch it. Its name is
-**`deploy_caddy-data`** (and `deploy_caddy-config` for Caddy's autosaved
-config, which is not needed).
+Phase 2 leaves `deploy-edge-1` and its certificate volume alone. Nothing here
+runs `docker compose down -v` or a volume prune. The cutover reads the volume's
+name from the old container, and droplet-edge's README says when to remove
+both.
 
 ## Cutover
 
-Run the droplet commands as the deploy user. Each step says where to run it.
-This assumes `/opt/edge` is a Compose project named `edge` whose Caddy service
-is `caddy` (container `edge-caddy-1`) and keeps its data in a volume named
-`edge_caddy-data`. Adjust those three names if yours differ.
+The cutover is run from the droplet-edge repo. Follow **One-time cutover from
+the Yesterbox edge** in its README (`/opt/edge/README.md` on the droplet). The
+order is:
 
-The old and new edge can't run at the same time, because both need ports 80
-and 443. So the new edge starts in the same command that stops the old one
-(step 3), and all three sites are down for a few seconds.
+1. Deploy Yesterbox phase 1 (see Deploying above), then check
+   `curl -s 127.0.0.1:8080/health` on the droplet.
+2. Run droplet-edge's `deploy/deploy.sh`. It installs `/opt/edge` without
+   starting the new edge.
+3. Run `sudo bash /opt/edge/scripts/cutover.sh --site
+   /opt/yesterbox/app/deploy/yesterbox.caddy`. The cutover installs Yesterbox's
+   site file itself, from exactly that path.
+4. Deploy Yesterbox phase 2 (see Deploying above). Fast-forward the checkout
+   first: the phase 1 script refuses to run once `edge-caddy-1` is running.
 
-### 1. Deploy phase 1
-
-On your machine:
-
-```bash
-git switch main
-git merge --ff-only edge-phase-1
-git push origin main
-```
-
-On the droplet:
-
-```bash
-cd /opt/yesterbox/app
-git fetch origin main && git merge --ff-only origin/main
-deploy/deploy-production.sh
-curl -fsS http://127.0.0.1:8080/health
-```
-
-The deploy prints `Skipping: /opt/edge does not exist yet` (or that
-`deploy-edge-1` is running). That is expected: the old edge still serves
-Yesterbox.
-
-### 2. Prepare /opt/edge, without starting it
-
-Create the new edge's containers and volume without starting them, copy the
-certificates in, and validate its config:
-
-```bash
-cd /opt/edge
-sudo docker compose create
-sudo docker run --rm \
-  -v deploy_caddy-data:/from:ro \
-  -v edge_caddy-data:/to \
-  caddy:2.11.9-alpine sh -c 'cp -a /from/. /to/ && ls /to/caddy/certificates/*/'
-sudo docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
-```
-
-`ls` should list all three domains. Nothing has changed for visitors yet.
-
-### 3. Stop Yesterbox's edge, start the droplet edge
-
-On the droplet:
-
-```bash
-sudo docker stop deploy-edge-1 && (cd /opt/edge && sudo docker compose up -d)
-cd /opt/yesterbox/app && deploy/install-edge-site.sh
-```
-
-The first line is the short outage. Talent Match and the RAG chatbot come back
-as soon as the new edge starts. Yesterbox comes back after the second line,
-which should end with `Installed /opt/caddy-sites/yesterbox.caddy and reloaded
-edge-caddy-1.`
-
-Check all three:
-
-```bash
-curl -fsS https://yesterbox.moosecodes.net/health
-curl -fsS -o /dev/null -w '%{http_code}\n' https://talent.moosecodes.net/
-curl -fsS -o /dev/null -w '%{http_code}\n' https://rag-chatbot.moosecodes.net/
-```
-
-### 4. Deploy phase 2
-
-On your machine:
-
-```bash
-git switch main
-git merge --ff-only edge-phase-2
-git push origin main
-```
-
-On the droplet:
-
-```bash
-cd /opt/yesterbox/app
-git fetch origin main && git merge --ff-only origin/main
-deploy/deploy-production.sh
-```
-
-The pre-merge matters here: the phase 1 script would try to build the `edge`
-service, which phase 2 removes. The install step prints
-`/opt/caddy-sites/yesterbox.caddy is up to date.` Compose warns that
-`deploy-edge-1` is an orphan. Leave it until you no longer need the rollback
-below, then remove it with `sudo docker rm deploy-edge-1`.
-
-### 5. Check
-
-```bash
-curl -fsS https://yesterbox.moosecodes.net/health
-```
-
-Then sign in and sign out in a browser. Signing out is a CSRF-checked POST, so
-it fails if the API no longer sees `https` from the proxies.
+> **Warning: never redeploy phase 1 after the cutover.** Phase 1 still defines
+> Yesterbox's own `edge` service, so deploying it would try to start the old
+> edge on ports 80/443, which the droplet edge now owns. The phase 1 deploy
+> script refuses to run while `edge-caddy-1` is running. Don't get around that
+> by running `docker compose up` by hand.
 
 ## Rollback
 
-**Before step 3 (only phase 1 deployed).** Nothing outside Yesterbox has
-changed, and the old edge still serves everything. To remove phase 1 as well,
-run `git revert --no-edit 8fd0f18..edge-phase-1` on `main` and push. Then run
-the droplet commands from step 1, followed by `sudo docker rm -f deploy-web-1`.
+**Before the cutover (only phase 1 deployed).** Nothing outside Yesterbox has
+changed, and the old edge still serves everything. To remove phase 1, run
+`git revert --no-edit 8fd0f18..edge-phase-1` on `main` and push. Then deploy
+as usual and run `sudo docker rm -f deploy-web-1`.
 
-**After step 3, before step 4.** Put Yesterbox's edge back:
+**After the cutover, before phase 2.** Use the rollback in droplet-edge's
+README. It stops the new edge, removes `/opt/caddy-sites/yesterbox.caddy`, and
+restarts `deploy-edge-1`.
 
-```bash
-cd /opt/edge && sudo docker compose stop
-mv /opt/caddy-sites/yesterbox.caddy ~/yesterbox.caddy.rolled-back
-sudo docker start deploy-edge-1
-```
+**After phase 2.** Rolling back to Yesterbox's old edge is no longer possible,
+for two reasons:
 
-Move the file before starting `deploy-edge-1`. With it in place, the old edge
-fails on `ambiguous site definition` and takes all three sites down. All three
-sites are briefly down between the first and last lines.
+- `deploy-edge-1` mounts `deploy/Caddyfile` from the checkout, and phase 2
+  deletes that file.
+- The API no longer trusts the old edge's IP, `172.30.77.10`. Behind it, the
+  API would see the wrong client IPs and `http` instead of `https`, and every
+  CSRF-checked request would fail.
 
-**After step 4.** `deploy-edge-1` can no longer start, because its
-`deploy/Caddyfile` mount is gone from the checkout. Restore phase 1 on `main`
-first. On your machine:
-
-```bash
-git switch main
-git revert --no-edit edge-phase-1..edge-phase-2
-git push origin main
-```
-
-Then on the droplet:
-
-```bash
-cd /opt/edge && sudo docker compose stop
-mv /opt/caddy-sites/yesterbox.caddy ~/yesterbox.caddy.rolled-back
-cd /opt/yesterbox/app
-git fetch origin main && git merge --ff-only origin/main
-deploy/deploy-production.sh
-```
-
-The deploy recreates `edge` from `deploy/Caddyfile`, reusing
-`deploy_caddy-data`, and its install step skips because `deploy-edge-1` is
-running. All three sites are down from `compose stop` until the deploy's
-`up` step. To shorten that, run `sudo docker compose --env-file
-.env.production.local -f deploy/compose.production.yaml up -d --no-deps edge`
-right after the merge, then run the deploy.
+Fix problems forward on the droplet edge or in `web`.

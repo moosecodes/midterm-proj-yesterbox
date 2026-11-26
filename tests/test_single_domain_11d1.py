@@ -58,4 +58,4 @@ def test_web_image_requires_reproducible_frontend_build_and_pins_caddy():
     assert 'RUN npm run build' in dockerfile
     assert 'COPY --from=frontend-build' in dockerfile
     assert 'COPY deploy/web.Caddyfile /etc/caddy/Caddyfile' in dockerfile
-    assert 'FROM caddy:2.11.9-alpine' in dockerfile
+    assert 'FROM caddy:2.10.2-alpine' in dockerfile

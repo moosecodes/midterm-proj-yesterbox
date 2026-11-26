@@ -31,6 +31,7 @@ SUDO = r'''#!/usr/bin/env bash
 if [[ "$2" != "compose" ]]; then
   shift 1
   echo "docker $*" >> "$STUB_LOG"
+  [[ "$1" == ps && "$*" == *"name=^/edge-caddy-1\$"* && -n "${STUB_EDGE_RUNNING:-}" ]] && echo edge-id
   exit 0
 fi
 shift 6
@@ -76,8 +77,7 @@ def run(tmp_path):
             capture_output=True, text=True, timeout=60,
             env={**os.environ, 'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
                  'STUB_LOG': str(log), 'STUB_STATE': str(state),
-                 # No droplet edge yet: the site-file install is skipped.
-                 'YESTERBOX_EDGE_DIR': str(tmp_path / 'no-edge'), **env})
+                 **env})
         calls = log.read_text().splitlines()
         return result, calls, (state / 'worker').exists()
 
@@ -112,7 +112,7 @@ def test_deploy_stops_then_restarts_a_running_worker(run):
     )]
     assert order == sorted(order)
     assert worker_running is True and 'Deployment successful' in result.stdout
-    assert 'no-edge does not exist yet' in result.stdout
+    assert 'edge-caddy-1 is not running' in result.stdout
     assert not [call for call in calls if call.startswith('docker exec')]
 
 
@@ -141,6 +141,7 @@ def test_worker_that_does_not_stay_up_fails_the_deploy(run):
     ({'STUB_BRANCH': 'feature'}, 'must run from main'),
     ({'STUB_DIRTY': ' M file'}, 'not clean'),
     ({'STUB_DOMAIN': 'other.example.org'}, "serves 'app.example.org', but YESTERBOX_DOMAIN is 'other.example.org'"),
+    ({'STUB_EDGE_RUNNING': '1'}, 'Do not deploy it after the cutover'),
 ])
 def test_preconditions_block_before_any_change(run, env, message):
     result, calls, _ = run(**env)

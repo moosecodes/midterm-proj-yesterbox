@@ -19,6 +19,8 @@ ENV_FILE=".env.production.local"
 WEB_URL="http://127.0.0.1:8080"
 # Yesterbox's site block for the droplet edge; installed by install-edge-site.sh.
 EDGE_SITE="deploy/yesterbox.caddy"
+# The droplet edge's container (droplet-edge, /opt/edge).
+EDGE_CONTAINER="${YESTERBOX_EDGE_CONTAINER:-edge-caddy-1}"
 
 if [[ $# -gt 1 ]] || { [[ $# -eq 1 ]] && [[ "$1" != "--dry-run" ]]; }; then
   echo "Usage: $0 [--dry-run]"
@@ -89,6 +91,17 @@ PY
 if [[ -z "$DOMAIN" || "$DOMAIN" != "$SITE_DOMAIN" ]]; then
   echo "ERROR: $EDGE_SITE serves '${SITE_DOMAIN}', but YESTERBOX_DOMAIN is '${DOMAIN}'."
   echo "       Make them match before deploying."
+  exit 1
+fi
+
+# This revision still runs Yesterbox's own edge on ports 80/443. Once the
+# droplet edge owns them (after the cutover), deploying it would try to start
+# the old edge again, so only phase 2 or later may be deployed from then on.
+if [[ -n "$(sudo docker ps --quiet --filter "name=^/$EDGE_CONTAINER\$" --filter status=running)" ]]; then
+  echo "ERROR: $EDGE_CONTAINER (the droplet edge) is running, and this checkout still"
+  echo "       defines Yesterbox's own edge on ports 80/443. Do not deploy it after the cutover."
+  echo "       Fast-forward to phase 2 first, then rerun this script:"
+  echo "         git fetch origin main && git merge --ff-only origin/main"
   exit 1
 fi
 

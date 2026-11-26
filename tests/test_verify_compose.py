@@ -29,3 +29,9 @@ def test_not_ready():
         result=inspect('http://localhost')
         assert result['/ready']['status'] == 503
         assert result['/ready']['checks']['worker'] is False
+
+
+def test_default_url_is_the_web_service_on_loopback():
+    with patch('deploy.verify_compose.urlopen', side_effect=URLError('down')) as opened:
+        main([])
+    assert opened.call_args_list[0].args[0] == 'http://127.0.0.1:8080/health'
