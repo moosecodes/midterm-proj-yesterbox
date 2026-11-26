@@ -38,7 +38,7 @@ shift 6
 echo "compose $*" >> "$STUB_LOG"
 case "$*" in
   "ps --status running --services worker") [[ -f "$STUB_STATE/worker" ]] && echo worker ;;
-  "ps --status running --services edge") echo edge ;;
+  "ps --status running --services web") echo web ;;
   "stop --timeout 30 worker") rm -f "$STUB_STATE/worker" ;;
   "up -d --no-build --no-deps worker") [[ -z "${STUB_WORKER_FAILS:-}" ]] && touch "$STUB_STATE/worker" ;;
   "ps --format json api") echo "{\"Health\": \"${STUB_API_HEALTH:-healthy}\"}" ;;
@@ -103,9 +103,9 @@ def test_deploy_stops_then_restarts_a_running_worker(run):
     assert result.returncode == 0, result.stdout + result.stderr
     order = [calls.index(step) for step in (
         'git merge --ff-only origin/main',
-        'compose build api worker edge web',
+        'compose build api worker web',
         'compose stop --timeout 30 worker',
-        'compose up -d --no-build --no-deps api edge web',
+        'compose up -d --no-build --no-deps api web',
         'compose up -d --no-build --no-deps worker',
         'curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/health',
         'curl --fail --silent --show-error --retry 5 --retry-delay 2 https://app.example.org/health',

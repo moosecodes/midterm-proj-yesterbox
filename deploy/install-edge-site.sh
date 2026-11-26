@@ -9,17 +9,13 @@
 # it calls sudo for Docker itself, and /opt/caddy-sites belongs to the deploy
 # user.
 #
-# It only acts while the edge container is running. Before that, the cutover
-# (droplet-edge's scripts/cutover.sh --site .../deploy/yesterbox.caddy)
-# installs the file itself, so no deploy installs it while Yesterbox's old edge
-# serves the domain: that edge imports /opt/caddy-sites too, and would fail
-# with "ambiguous site definition" if it saw the domain twice.
+# It only acts while the edge container is running; otherwise it prints a
+# message and skips. The cutover (droplet-edge's scripts/cutover.sh --site
+# .../deploy/yesterbox.caddy) installed the file the first time.
 set -Eeuo pipefail
 
 EDGE_CONTAINER="${YESTERBOX_EDGE_CONTAINER:-edge-caddy-1}"
 SITES_DIR="${YESTERBOX_SITES_DIR:-/opt/caddy-sites}"
-# Yesterbox's old edge. Never install while it runs (see above).
-LEGACY_EDGE_CONTAINER="${YESTERBOX_LEGACY_EDGE_CONTAINER:-deploy-edge-1}"
 
 cd "$(dirname "$0")/.."
 SITE_SRC="deploy/yesterbox.caddy"
@@ -34,11 +30,6 @@ running() {
 
 if ! running "$EDGE_CONTAINER"; then
   echo "Skipping: $EDGE_CONTAINER is not running, so $SITE_FILE is not installed."
-  exit 0
-fi
-
-if running "$LEGACY_EDGE_CONTAINER"; then
-  echo "Skipping: $LEGACY_EDGE_CONTAINER (Yesterbox's old edge) is running and imports $SITES_DIR."
   exit 0
 fi
 

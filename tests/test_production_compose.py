@@ -15,7 +15,7 @@ def test_rejects_missing_reverse_proxy():
 
 def test_rejects_wildcard_proxy_trust():
     compose = COMPOSE.read_text().replace(
-        '--forwarded-allow-ips 172.30.77.10,172.30.77.11',
+        '--forwarded-allow-ips 172.30.77.11',
         '--forwarded-allow-ips *',
     )
 
@@ -27,8 +27,8 @@ def test_rejects_wildcard_proxy_trust():
 
 def test_rejects_mismatched_proxy_ip():
     compose = COMPOSE.read_text().replace(
-        '--forwarded-allow-ips 172.30.77.10,172.30.77.11',
-        '--forwarded-allow-ips 172.30.77.10,172.30.77.99',
+        '--forwarded-allow-ips 172.30.77.11',
+        '--forwarded-allow-ips 172.30.77.99',
     )
 
     assert (
@@ -38,16 +38,15 @@ def test_rejects_mismatched_proxy_ip():
     
 
 
-def test_accepts_one_trusted_ip_per_fixed_proxy():
-    # Both proxies (edge until cutover, web after) are trusted, each by fixed IP.
-    assert '--forwarded-allow-ips 172.30.77.10,172.30.77.11' in COMPOSE.read_text()
+def test_trusts_only_the_web_service():
+    assert '--forwarded-allow-ips 172.30.77.11"' in COMPOSE.read_text()
     assert check_template(COMPOSE.read_text(), CADDY.read_text()) == []
 
 
 def test_rejects_trusting_an_ip_no_proxy_holds():
     compose = COMPOSE.read_text().replace(
-        '--forwarded-allow-ips 172.30.77.10,172.30.77.11',
-        '--forwarded-allow-ips 172.30.77.10,172.30.77.11,172.30.77.1',
+        '--forwarded-allow-ips 172.30.77.11',
+        '--forwarded-allow-ips 172.30.77.11,172.30.77.1',
     )
     assert 'Review trusted proxy forwarding configuration' in check_template(compose, CADDY.read_text())
 

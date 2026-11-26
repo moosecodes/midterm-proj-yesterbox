@@ -95,14 +95,6 @@ def test_skips_when_the_edge_is_not_running(run):
     assert not run.installed.exists()
 
 
-def test_skips_while_yesterbox_own_edge_runs(run):
-    # Before cutover, or after a rollback: the old edge imports the same directory.
-    result, calls = run(running='edge-caddy-1 deploy-edge-1')
-    assert result.returncode == 0 and 'deploy-edge-1' in result.stdout
-    assert not [call for call in calls if call.startswith('docker exec')]
-    assert not run.installed.exists()
-
-
 @pytest.mark.parametrize('failure', ['STUB_VALIDATE_FAILS', 'STUB_RELOAD_FAILS'])
 def test_failure_restores_the_previous_file(run, failure):
     run.installed.write_text('previous {\n}\n')

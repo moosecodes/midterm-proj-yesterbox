@@ -43,13 +43,15 @@ def test_edge_site_file_names_the_domain_and_targets_web():
     assert '{$' not in site  # the droplet edge has no Yesterbox environment
 
 
-def test_legacy_edge_is_unchanged_until_cutover():
-    caddy = (ROOT / 'deploy/Caddyfile').read_text()
-    assert '{$YESTERBOX_DOMAIN}' in caddy and 'reverse_proxy api:8000' in caddy
-    assert 'import /etc/caddy/sites/*.caddy' in caddy
-    assert 'Dockerfile.edge' in COMPOSE
-    assert 'ipv4_address: 172.30.77.10' in COMPOSE
-    assert '--forwarded-allow-ips 172.30.77.10,172.30.77.11' in COMPOSE
+def test_yesterbox_no_longer_runs_the_edge():
+    assert not (ROOT / 'deploy/Caddyfile').exists()
+    assert not (ROOT / 'deploy/Dockerfile.edge').exists()
+    for gone in ('edge:', "'80:80'", "'443:443'", 'caddy-data', 'caddy-config',
+                 '/opt/caddy-sites', 'ipv4_address: 172.30.77.10'):
+        assert gone not in COMPOSE
+    assert '--forwarded-allow-ips 172.30.77.11"' in COMPOSE
+    # The other apps still publish on this network's gateway.
+    assert '172.30.77.0/24' in COMPOSE
 
 
 def test_web_image_requires_reproducible_frontend_build_and_pins_caddy():

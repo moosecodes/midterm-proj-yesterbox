@@ -116,8 +116,8 @@ fi
 
 if [[ "$DRY_RUN" == "true" ]]; then
   echo "==> Dry run completed. No deployment performed."
-  echo "A real run would: fetch and fast-forward main, build api/worker/edge/web,"
-  echo "stop the worker if running, replace api, edge and web, wait for API health,"
+  echo "A real run would: fetch and fast-forward main, build api/worker/web,"
+  echo "stop the worker if running, replace api and web, wait for API health,"
   echo "start the worker, check web on $WEB_URL, install the edge site file"
   echo "(once /opt/edge exists), and check https://$DOMAIN/health."
   exit 0
@@ -144,7 +144,7 @@ echo "==> Validating Docker Compose for the fetched revision"
 "${COMPOSE[@]}" config --quiet
 
 echo "==> Building production images"
-"${COMPOSE[@]}" build api worker edge web
+"${COMPOSE[@]}" build api worker web
 
 if [[ "$worker_was_running" == "true" ]]; then
   echo "==> Stopping worker"
@@ -153,7 +153,7 @@ if [[ "$worker_was_running" == "true" ]]; then
 fi
 
 echo "==> Deploying API and frontend"
-"${COMPOSE[@]}" up -d --no-build --no-deps api edge web
+"${COMPOSE[@]}" up -d --no-build --no-deps api web
 
 echo "==> Waiting for API health"
 
@@ -217,9 +217,9 @@ curl --fail --silent --show-error \
   --retry-delay 2 \
   "https://$DOMAIN/health" >/dev/null
 
-echo "==> Checking edge container"
-if ! service_running edge; then
-  echo "ERROR: Edge container is not running."
+echo "==> Checking web container"
+if ! service_running web; then
+  echo "ERROR: Web container is not running."
   "${COMPOSE[@]}" ps -a
   exit 1
 fi

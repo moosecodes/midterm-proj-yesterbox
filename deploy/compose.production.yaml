@@ -1,27 +1,5 @@
 # Usage: docker compose --env-file .env.production.local -f deploy/compose.production.yaml config --quiet
 services:
-  edge:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.edge
-    restart: unless-stopped
-    ports:
-      - '80:80'
-      - '443:443'
-    environment:
-      YESTERBOX_DOMAIN: ${YESTERBOX_DOMAIN:?Set YESTERBOX_DOMAIN}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - /opt/caddy-sites:/etc/caddy/sites:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      api:
-        condition: service_healthy
-    networks:
-      frontend:
-        ipv4_address: 172.30.77.10
-
   # Yesterbox's own web server: the React build plus the API routes, plain HTTP
   # on loopback only. The droplet edge (/opt/edge) terminates TLS for the
   # public domain and proxies to it (deploy/yesterbox.caddy).
@@ -69,10 +47,9 @@ services:
       - yesterbox-data:/app/.yesterbox_cache
       - ${YESTERBOX_WEB_CREDENTIALS_FILE:?Set YESTERBOX_WEB_CREDENTIALS_FILE}:/app/credentials-web.json:ro
     expose: ['8000']
-    # Only the proxies' fixed IPs on the private frontend network are trusted for
-    # X-Forwarded-*: web (172.30.77.11) and, until cutover, edge (172.30.77.10).
-    # Change this list and the services' ipv4_address together if the subnet conflicts.
-    command: ["sh", "-c", "python -m api.preflight && exec python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --no-access-log --proxy-headers --forwarded-allow-ips 172.30.77.10,172.30.77.11"]
+    # Only web's fixed IP on the private frontend network is trusted for X-Forwarded-*.
+    # Change BOTH this IP and web.ipv4_address together if the subnet conflicts.
+    command: ["sh", "-c", "python -m api.preflight && exec python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --no-access-log --proxy-headers --forwarded-allow-ips 172.30.77.11"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 15s
@@ -97,6 +74,8 @@ services:
     networks: [backend, frontend]
 
 networks:
+  # Talent Match and the RAG chatbot publish their ports on this network's
+  # gateway (172.30.77.1), so keep the network and its subnet until they move.
   frontend:
     ipam:
       config:
@@ -106,5 +85,3 @@ networks:
 
 volumes:
   yesterbox-data: {}
-  caddy-data: {}
-  caddy-config: {}
