@@ -137,7 +137,7 @@ Both sets are small and synthetic, and the gold labels were written by the autho
 
 ## Deployment and honest release status
 
-The live endpoint is `https://yesterbox.moosecodes.net`; this README describes **source capabilities**, not an independently verified live feature inventory. Before claiming full deployment, complete [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): fresh verified backup, Compose validation, test/build gates, database migration and rollback rehearsal, real OAuth/Gmail assessment and drafts-only smoke test, metrics and retention verification, and a tagged GitHub release.
+The live endpoint is `https://yesterbox.moosecodes.net`; [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) describes the droplet layout, deploys and the edge cutover; this README describes **source capabilities**, not an independently verified live feature inventory. Before claiming full deployment, complete [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md): fresh verified backup, Compose validation, test/build gates, database migration and rollback rehearsal, real OAuth/Gmail assessment and drafts-only smoke test, metrics and retention verification, and a tagged GitHub release.
 
 ## Project origins
 
