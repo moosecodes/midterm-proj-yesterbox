@@ -34,8 +34,9 @@ See [docs/PORTFOLIO_DEMO.md](docs/PORTFOLIO_DEMO.md) for a reproducible walkthro
 
 ```mermaid
 flowchart LR
-  Browser[React / TypeScript] -->|same-origin auth / API| Edge[Caddy HTTPS]
-  Edge --> API[FastAPI multi-user API]
+  Browser[React / TypeScript] -->|same-origin auth / API| Edge[Droplet edge: Caddy HTTPS]
+  Edge --> Web[Yesterbox web: Caddy, loopback HTTP]
+  Web --> API[FastAPI multi-user API]
   API --> SQLite[(Account-owned SQLite stores)]
   API --> Gmail[Gmail API: read / compose drafts]
   API --> Jobs[Job queue]
@@ -53,7 +54,7 @@ flowchart LR
 | AI | Structured assessment, request extraction, reply composer, grounding and quality gates |
 | Jobs | SQLite-backed work queue, worker heartbeats, retries, quotas and usage accounting |
 | Drafts | Revisioned local working replies, stale-thread checks, duplicate protection, explicit Gmail draft save/update |
-| Infrastructure | Docker Compose, unprivileged API/worker containers, Caddy TLS, encrypted remote backups |
+| Infrastructure | Docker Compose, unprivileged API/worker containers, Caddy (a shared TLS edge in front of a loopback-only web service), encrypted remote backups |
 | Privacy | Google disconnect (revokes access and clears cached assessments) and account-data export |
 
 ## Google Calendar availability

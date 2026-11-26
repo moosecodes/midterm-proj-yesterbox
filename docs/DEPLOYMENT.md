@@ -79,14 +79,15 @@ and puts the previous file back if either fails. The container name is the
 `EDGE_CONTAINER` variable at the top of the script. It changes no other file
 in `/opt/caddy-sites`.
 
-No deploy installs the file before the cutover. Yesterbox's old edge
-(`deploy-edge-1`) imports `/opt/caddy-sites/*.caddy` too and already serves the
-domain, so a second copy would make it fail with `ambiguous site definition`,
-taking every site on the droplet down with it.
+No deploy installed the file before the cutover. Yesterbox's old edge
+(`deploy-edge-1`) imported `/opt/caddy-sites/*.caddy` too and already served
+the domain, so a second copy would have made it fail with `ambiguous site
+definition`, taking every site on the droplet down with it.
 
 ## Moving the edge out of Yesterbox
 
-This happens in two phases, so the other apps keep working throughout:
+This happened in two phases, so the other apps kept working throughout. Both
+are in `main` once phase 2 is merged; the steps below are kept for the record.
 
 - **Phase 1** (`edge-phase-1`) adds `web`, `deploy/web.Caddyfile`,
   `deploy/yesterbox.caddy` and `deploy/install-edge-site.sh`. Yesterbox's own

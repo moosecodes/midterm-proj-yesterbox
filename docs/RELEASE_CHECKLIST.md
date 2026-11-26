@@ -21,7 +21,7 @@ This is an **operator checklist, not an automated deployment authorization**. Re
 
 - [ ] Confirm latest production backup is encrypted, uploaded, downloaded, and integrity-verified.
 - [ ] Confirm the Spaces `production/` backup retention policy is 30 days.
-- [ ] Compare complete `deploy/Caddyfile`, `deploy/Dockerfile.edge`, Compose, secret mounts, and reverse-proxy trust with production; these were absent from the **filtered audit ZIP**.
+- [ ] Compare complete `deploy/web.Caddyfile`, `deploy/Dockerfile.web`, `deploy/yesterbox.caddy` (and the installed `/opt/caddy-sites/yesterbox.caddy`), Compose, secret mounts, and reverse-proxy trust with production; these were absent from the **filtered audit ZIP**.
 - [ ] Review root-only credentials files; do not paste keys into chats/logs.
 - [ ] Run `docker compose --env-file .env.production.local -f deploy/compose.production.yaml config --quiet` on server, ensuring the compose variables are populated and no secrets are printed.
 - [ ] Plan database migration/maintenance window, worker stop/restart order and exact rollback.
@@ -31,7 +31,7 @@ This is an **operator checklist, not an automated deployment authorization**. Re
 
 - [ ] Do a dry-run of the production deployment procedure (`deploy/deploy-production.sh --dry-run`). It validates the Compose file and reports whether the worker is running; a real run stops and restarts the worker itself.
 - [ ] Obtain a maintenance window, record the previous verified image/commit and backup ID, then deploy `main` using approved infrastructure runbook.
-- [ ] Verify API and edge healthy and worker processing jobs after restart; inspect logs for errors without exposing private mail.
+- [ ] Verify API and web healthy, the droplet edge serving the domain, and worker processing jobs after restart; inspect logs for errors without exposing private mail.
 - [ ] Perform a real OAuth sign-in using an explicitly designated test Gmail account.
 - [ ] Verify inbox listing, assessment, request extraction, preview, edit/autosave, regeneration, Gmail draft **create and update** without sending, and stale-conversation handling.
 - [ ] Verify account-data export and Google disconnect on a disposable test account; reconnect afterward if needed.
