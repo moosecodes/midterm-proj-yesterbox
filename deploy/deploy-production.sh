@@ -15,6 +15,10 @@ cd "$(dirname "$0")/.."
 
 COMPOSE_FILE="deploy/compose.production.yaml"
 ENV_FILE=".env.production.local"
+# The web service's loopback address (its ports: entry in the Compose file).
+WEB_URL="http://127.0.0.1:8080"
+# Yesterbox's site block for the droplet edge; installed by install-edge-site.sh.
+EDGE_SITE="deploy/yesterbox.caddy"
 
 if [[ $# -gt 1 ]] || { [[ $# -eq 1 ]] && [[ "$1" != "--dry-run" ]]; }; then
   echo "Usage: $0 [--dry-run]"
@@ -65,6 +69,29 @@ service_running() {
 echo "==> Validating Docker Compose"
 "${COMPOSE[@]}" config --quiet
 
+# The domain comes from YESTERBOX_DOMAIN (via the API's YESTERBOX_FRONTEND_URL).
+# The edge site file spells it out, so the two must agree.
+DOMAIN=$("${COMPOSE[@]}" config --format json | python3 -c '
+import json, sys
+from urllib.parse import urlsplit
+config = json.load(sys.stdin)
+print(urlsplit(config["services"]["api"]["environment"]["YESTERBOX_FRONTEND_URL"]).hostname or "")
+')
+SITE_DOMAIN=$(python3 - "$EDGE_SITE" <<'PY'
+import re, sys
+for line in open(sys.argv[1]):
+    match = re.match(r'\s*([^\s#{(][^\s{]*)\s*\{', line)
+    if match:
+        print(match.group(1))
+        break
+PY
+)
+if [[ -z "$DOMAIN" || "$DOMAIN" != "$SITE_DOMAIN" ]]; then
+  echo "ERROR: $EDGE_SITE serves '${SITE_DOMAIN}', but YESTERBOX_DOMAIN is '${DOMAIN}'."
+  echo "       Make them match before deploying."
+  exit 1
+fi
+
 echo "==> Checking worker state"
 if service_running worker; then
   worker_was_running=true
@@ -76,9 +103,10 @@ fi
 
 if [[ "$DRY_RUN" == "true" ]]; then
   echo "==> Dry run completed. No deployment performed."
-  echo "A real run would: fetch and fast-forward main, build api/worker/edge,"
-  echo "stop the worker if running, replace api and edge, wait for API health,"
-  echo "start the worker, and check the public HTTPS endpoint."
+  echo "A real run would: fetch and fast-forward main, build api/worker/edge/web,"
+  echo "stop the worker if running, replace api, edge and web, wait for API health,"
+  echo "start the worker, check web on $WEB_URL, install the edge site file"
+  echo "(once /opt/edge exists), and check https://$DOMAIN/health."
   exit 0
 fi
 
@@ -103,7 +131,7 @@ echo "==> Validating Docker Compose for the fetched revision"
 "${COMPOSE[@]}" config --quiet
 
 echo "==> Building production images"
-"${COMPOSE[@]}" build api worker edge
+"${COMPOSE[@]}" build api worker edge web
 
 if [[ "$worker_was_running" == "true" ]]; then
   echo "==> Stopping worker"
@@ -112,7 +140,7 @@ if [[ "$worker_was_running" == "true" ]]; then
 fi
 
 echo "==> Deploying API and frontend"
-"${COMPOSE[@]}" up -d --no-build --no-deps api edge
+"${COMPOSE[@]}" up -d --no-build --no-deps api edge web
 
 echo "==> Waiting for API health"
 
@@ -161,17 +189,20 @@ if [[ "$worker_up" != "true" ]]; then
 fi
 worker_stopped_by_script=false
 
+echo "==> Checking web service on $WEB_URL"
+curl --fail --silent --show-error \
+  --retry 10 \
+  --retry-delay 2 \
+  --retry-all-errors \
+  "$WEB_URL/health" >/dev/null
+
+deploy/install-edge-site.sh
+
 echo "==> Checking HTTPS endpoint"
-DOMAIN=$("${COMPOSE[@]}" config --format json | python3 -c '
-import json, sys
-config = json.load(sys.stdin)
-print(config["services"]["edge"]["environment"]["YESTERBOX_DOMAIN"])
-')
-DOMAIN="https://${DOMAIN}"
 curl --fail --silent --show-error \
   --retry 5 \
   --retry-delay 2 \
-  "$DOMAIN/health" >/dev/null
+  "https://$DOMAIN/health" >/dev/null
 
 echo "==> Checking edge container"
 if ! service_running edge; then

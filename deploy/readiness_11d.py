@@ -89,7 +89,7 @@ def check_config(values: dict[str, str], *, credential_file_exists=None) -> list
 def check_sources(root: Path) -> list[str]:
     problems = []
     compose_file = root / 'deploy/compose.production.yaml'
-    caddy_file = root / 'deploy/Caddyfile'
+    caddy_file = root / 'deploy/web.Caddyfile'
     auth_file = root / 'api/web_auth.py'
     frontend = root / 'frontend'
     if not compose_file.is_file():
@@ -105,7 +105,7 @@ def check_sources(root: Path) -> list[str]:
         if '--forwarded-allow-ips' in compose and re.search(r"--forwarded-allow-ips\s+['\"]?\*", compose):
             problems.append('Proxy header trust is wildcard (*) — restrict to trusted proxy address(es) before deployment')
     if not caddy_file.is_file():
-        problems.append('No Caddyfile in deploy/Caddyfile')
+        problems.append('No Caddyfile in deploy/web.Caddyfile')
     else:
         caddy = caddy_file.read_text()
         if 'reverse_proxy api:8000' in caddy and not re.search(r'file_server|reverse_proxy\s+frontend:', caddy):

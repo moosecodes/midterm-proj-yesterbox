@@ -22,6 +22,29 @@ services:
       frontend:
         ipv4_address: 172.30.77.10
 
+  # Yesterbox's own web server: the React build plus the API routes, plain HTTP
+  # on loopback only. The droplet edge (/opt/edge) terminates TLS for the
+  # public domain and proxies to it (deploy/yesterbox.caddy).
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8080:80'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      frontend:
+        ipv4_address: 172.30.77.11
+
   api:
     build:
       context: ..
@@ -46,9 +69,10 @@ services:
       - yesterbox-data:/app/.yesterbox_cache
       - ${YESTERBOX_WEB_CREDENTIALS_FILE:?Set YESTERBOX_WEB_CREDENTIALS_FILE}:/app/credentials-web.json:ro
     expose: ['8000']
-    # Only Caddy's fixed IP on the private frontend network is trusted for X-Forwarded-*.
-    # Change BOTH this IP and edge.ipv4_address together if the subnet conflicts.
-    command: ["sh", "-c", "python -m api.preflight && exec python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --no-access-log --proxy-headers --forwarded-allow-ips 172.30.77.10"]
+    # Only the proxies' fixed IPs on the private frontend network are trusted for
+    # X-Forwarded-*: web (172.30.77.11) and, until cutover, edge (172.30.77.10).
+    # Change this list and the services' ipv4_address together if the subnet conflicts.
+    command: ["sh", "-c", "python -m api.preflight && exec python -m uvicorn api.main:app --host 0.0.0.0 --port 8000 --no-access-log --proxy-headers --forwarded-allow-ips 172.30.77.10,172.30.77.11"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
       interval: 15s

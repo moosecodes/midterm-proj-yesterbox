@@ -27,6 +27,12 @@ esac
 
 SUDO = r'''#!/usr/bin/env bash
 # Called as: sudo docker compose --env-file F -f C <command...>
+#        or: sudo docker <ps|exec> ...  (from install-edge-site.sh)
+if [[ "$2" != "compose" ]]; then
+  shift 1
+  echo "docker $*" >> "$STUB_LOG"
+  exit 0
+fi
 shift 6
 echo "compose $*" >> "$STUB_LOG"
 case "$*" in
@@ -35,7 +41,7 @@ case "$*" in
   "stop --timeout 30 worker") rm -f "$STUB_STATE/worker" ;;
   "up -d --no-build --no-deps worker") [[ -z "${STUB_WORKER_FAILS:-}" ]] && touch "$STUB_STATE/worker" ;;
   "ps --format json api") echo "{\"Health\": \"${STUB_API_HEALTH:-healthy}\"}" ;;
-  "config --format json") echo '{"services": {"edge": {"environment": {"YESTERBOX_DOMAIN": "app.example.org"}}}}' ;;
+  "config --format json") echo "{\"services\": {\"api\": {\"environment\": {\"YESTERBOX_FRONTEND_URL\": \"https://${STUB_DOMAIN:-app.example.org}/\"}}}}" ;;
 esac
 exit 0
 '''
@@ -45,6 +51,9 @@ exit 0
 def run(tmp_path):
     (tmp_path / 'deploy').mkdir()
     shutil.copy(SCRIPT, tmp_path / 'deploy' / 'deploy-production.sh')
+    shutil.copy(SCRIPT.with_name('install-edge-site.sh'), tmp_path / 'deploy' / 'install-edge-site.sh')
+    (tmp_path / 'deploy' / 'yesterbox.caddy').write_text(
+        '# Site block\napp.example.org {\n    reverse_proxy 127.0.0.1:8080\n}\n')
     (tmp_path / '.env.production.local').write_text('')
     bin_dir, state = tmp_path / 'bin', tmp_path / 'state'
     bin_dir.mkdir(); state.mkdir()
@@ -66,7 +75,9 @@ def run(tmp_path):
             ['bash', str(tmp_path / 'deploy' / 'deploy-production.sh'), *args],
             capture_output=True, text=True, timeout=60,
             env={**os.environ, 'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
-                 'STUB_LOG': str(log), 'STUB_STATE': str(state), **env})
+                 'STUB_LOG': str(log), 'STUB_STATE': str(state),
+                 # No droplet edge yet: the site-file install is skipped.
+                 'YESTERBOX_EDGE_DIR': str(tmp_path / 'no-edge'), **env})
         calls = log.read_text().splitlines()
         return result, calls, (state / 'worker').exists()
 
@@ -92,14 +103,17 @@ def test_deploy_stops_then_restarts_a_running_worker(run):
     assert result.returncode == 0, result.stdout + result.stderr
     order = [calls.index(step) for step in (
         'git merge --ff-only origin/main',
-        'compose build api worker edge',
+        'compose build api worker edge web',
         'compose stop --timeout 30 worker',
-        'compose up -d --no-build --no-deps api edge',
+        'compose up -d --no-build --no-deps api edge web',
         'compose up -d --no-build --no-deps worker',
+        'curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-all-errors http://127.0.0.1:8080/health',
         'curl --fail --silent --show-error --retry 5 --retry-delay 2 https://app.example.org/health',
     )]
     assert order == sorted(order)
     assert worker_running is True and 'Deployment successful' in result.stdout
+    assert 'no-edge does not exist yet' in result.stdout
+    assert not [call for call in calls if call.startswith('docker exec')]
 
 
 def test_deploy_starts_a_worker_that_was_not_running(run):
@@ -126,6 +140,7 @@ def test_worker_that_does_not_stay_up_fails_the_deploy(run):
 @pytest.mark.parametrize('env, message', [
     ({'STUB_BRANCH': 'feature'}, 'must run from main'),
     ({'STUB_DIRTY': ' M file'}, 'not clean'),
+    ({'STUB_DOMAIN': 'other.example.org'}, "serves 'app.example.org', but YESTERBOX_DOMAIN is 'other.example.org'"),
 ])
 def test_preconditions_block_before_any_change(run, env, message):
     result, calls, _ = run(**env)

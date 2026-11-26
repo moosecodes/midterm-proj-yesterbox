@@ -16,6 +16,8 @@
 !frontend/src/**
 !frontend/public/
 !frontend/public/**
+# The web image bakes in its Caddyfile (deploy/Dockerfile.web).
+!deploy/web.Caddyfile
 
 # Secrets, data, build products and metadata must never enter either image.
 **/.env

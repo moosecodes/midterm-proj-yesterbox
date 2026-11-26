@@ -1,0 +1,13 @@
+# Yesterbox's site block for the droplet edge (droplet-edge, /opt/edge), which
+# imports /opt/caddy-sites/*.caddy. deploy/install-edge-site.sh installs this
+# file as /opt/caddy-sites/yesterbox.caddy; deploy-production.sh runs it.
+#
+# The edge has no YESTERBOX_DOMAIN, so the domain is written out here. It must
+# match YESTERBOX_DOMAIN in .env.production.local: the deploy script stops
+# before changing anything if they differ.
+#
+# Encoding, security headers and routing are handled by the web service
+# (deploy/web.Caddyfile) behind 127.0.0.1:8080.
+yesterbox.moosecodes.net {
+    reverse_proxy 127.0.0.1:8080
+}

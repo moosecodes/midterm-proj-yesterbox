@@ -1,0 +1,46 @@
+# Yesterbox's own web server (the `web` service). It serves the React build and
+# proxies the API over plain HTTP on :80 inside the container, which Compose
+# publishes only on 127.0.0.1:8080. TLS and the public domain belong to the
+# droplet edge (droplet-edge, /opt/edge), which uses deploy/yesterbox.caddy.
+{
+    auto_https off
+    servers {
+        # The edge reaches this container through Docker's port proxy on
+        # 127.0.0.1:8080, so requests arrive from a private address (the
+        # frontend network's gateway). Trust X-Forwarded-For/-Proto/-Host only
+        # from private addresses. Nothing outside the droplet can connect: the
+        # port is bound to loopback.
+        trusted_proxies static private_ranges
+        # Read X-Forwarded-For right to left, skipping trusted hops, so a value
+        # a client sent to the edge can never be taken as its address.
+        trusted_proxies_strict
+        client_ip_headers X-Forwarded-For
+    }
+}
+
+:80 {
+    encode zstd gzip
+    # Avoid recording OAuth authorization codes in access logs.
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    @backend path /api/* /auth/* /health /ready
+    handle @backend {
+        reverse_proxy api:8000 {
+            # Hand the API exactly one address: the client IP resolved above.
+            # Without this Caddy appends its own peer (the Docker gateway), and
+            # uvicorn would report that gateway as every user's address.
+            header_up X-Forwarded-For {client_ip}
+        }
+    }
+
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
+}

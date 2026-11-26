@@ -44,7 +44,7 @@ def test_hardcoded_frontend_and_oauth_detection(tmp_path):
     (tmp_path / 'api').mkdir()
     (tmp_path / 'frontend').mkdir()
     (tmp_path / 'deploy/compose.production.yaml').write_text('api.preflight\nyesterbox-data:/app/.yesterbox_cache\n--forwarded-allow-ips \'*\'')
-    (tmp_path / 'deploy/Caddyfile').write_text('reverse_proxy api:8000')
+    (tmp_path / 'deploy/web.Caddyfile').write_text('reverse_proxy api:8000')
     (tmp_path / 'api/web_auth.py').write_text('return RedirectResponse(\n url="http://127.0.0.1:5173/",\n status_code=303\n)')
     issues = check_sources(tmp_path)
     assert any('React frontend' in s for s in issues)

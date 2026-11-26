@@ -15,6 +15,8 @@ REQUIRED = (
     'frontend/package.json', 'frontend/package-lock.json',
     'frontend/src/App.tsx', 'frontend/e2e/workflows.spec.ts',
     'deploy/Dockerfile', 'deploy/Dockerfile.edge', 'deploy/Caddyfile',
+    'deploy/Dockerfile.web', 'deploy/web.Caddyfile', 'deploy/yesterbox.caddy',
+    'deploy/install-edge-site.sh',
     'deploy/compose.production.yaml', 'deploy/deploy-production.sh',
     'evaluation/evaluate.py', 'evaluation/portfolio_synthetic_gold.jsonl',
     'evaluation/reply_eval.py', 'evaluation/reply_gold.jsonl', 'docs/EVALUATION.md',
