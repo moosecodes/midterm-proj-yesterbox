@@ -67,3 +67,13 @@ def test_rejects_edge_site_without_literal_domain_or_web_upstream():
     issues = check_template(COMPOSE.read_text(), CADDY.read_text(), '{$YESTERBOX_DOMAIN} {\n    reverse_proxy api:8000\n}\n')
     assert 'Edge site file must name a literal domain' in issues
     assert 'Edge site file must proxy to 127.0.0.1:8080' in issues
+
+
+def test_rejects_publishing_the_edge_ports():
+    compose = COMPOSE.read_text().replace(
+        "      - '127.0.0.1:8080:80'\n",
+        "      - '127.0.0.1:8080:80'\n      - '80:80'\n      - '443:443'\n",
+    )
+    issues = check_template(compose, CADDY.read_text())
+    assert 'Yesterbox must not publish port 80' in issues
+    assert 'Yesterbox must not publish port 443' in issues

@@ -31,7 +31,7 @@ SUDO = r'''#!/usr/bin/env bash
 if [[ "$2" != "compose" ]]; then
   shift 1
   echo "docker $*" >> "$STUB_LOG"
-  [[ "$1" == ps && "$*" == *"name=^/edge-caddy-1\$"* && -n "${STUB_EDGE_RUNNING:-}" ]] && echo edge-id
+  [[ "$1" == ps && "$*" == *"name=^/deploy-edge-1\$"* && -n "${STUB_OLD_EDGE_RUNNING:-}" ]] && echo old-edge-id
   exit 0
 fi
 shift 6
@@ -141,7 +141,7 @@ def test_worker_that_does_not_stay_up_fails_the_deploy(run):
     ({'STUB_BRANCH': 'feature'}, 'must run from main'),
     ({'STUB_DIRTY': ' M file'}, 'not clean'),
     ({'STUB_DOMAIN': 'other.example.org'}, "serves 'app.example.org', but YESTERBOX_DOMAIN is 'other.example.org'"),
-    ({'STUB_EDGE_RUNNING': '1'}, 'Do not deploy it after the cutover'),
+    ({'STUB_OLD_EDGE_RUNNING': '1'}, 'Run the droplet-edge cutover first'),
 ])
 def test_preconditions_block_before_any_change(run, env, message):
     result, calls, _ = run(**env)

@@ -69,7 +69,9 @@ following run.
 The script builds and replaces `api` and `web`, restarts the worker, checks
 `http://127.0.0.1:8080/health`, runs `deploy/install-edge-site.sh`, and checks
 `https://<domain>/health`. Before changing anything it stops if the domain in
-`deploy/yesterbox.caddy` differs from `YESTERBOX_DOMAIN`.
+`deploy/yesterbox.caddy` differs from `YESTERBOX_DOMAIN`, or if Yesterbox's
+former edge, `deploy-edge-1`, is still running. The API trusts only `web`, so
+it must not be deployed until the cutover is done.
 
 `install-edge-site.sh` runs only while `edge-caddy-1` (the droplet edge) is
 running; otherwise it prints a message and skips. When the edge is running and

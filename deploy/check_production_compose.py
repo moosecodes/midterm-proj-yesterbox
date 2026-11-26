@@ -48,6 +48,11 @@ def check_template(compose: str, caddy: str, edge_site: str | None = None) -> li
     if 'trusted_proxies static private_ranges' not in caddy:
         issues.append('Web Caddy must trust the edge for X-Forwarded-* headers')
 
+    # Ports 80/443 belong to the droplet edge, not to Yesterbox.
+    for public in ('80', '443'):
+        if re.search(rf"^\s*-\s*['\"]?(?:[0-9.]+:)?{public}:{public}['\"]?\s*$", compose, flags=re.MULTILINE):
+            issues.append(f'Yesterbox must not publish port {public}')
+
     if f"'{WEB_PORT}'" not in compose:
         issues.append(f'Web service must publish only {WEB_PORT}')
 

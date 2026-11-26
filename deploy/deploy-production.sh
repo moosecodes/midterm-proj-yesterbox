@@ -19,8 +19,8 @@ ENV_FILE=".env.production.local"
 WEB_URL="http://127.0.0.1:8080"
 # Yesterbox's site block for the droplet edge; installed by install-edge-site.sh.
 EDGE_SITE="deploy/yesterbox.caddy"
-# The droplet edge's container (droplet-edge, /opt/edge).
-EDGE_CONTAINER="${YESTERBOX_EDGE_CONTAINER:-edge-caddy-1}"
+# Yesterbox's former edge container. See the check below.
+OLD_EDGE_CONTAINER="deploy-edge-1"
 
 if [[ $# -gt 1 ]] || { [[ $# -eq 1 ]] && [[ "$1" != "--dry-run" ]]; }; then
   echo "Usage: $0 [--dry-run]"
@@ -94,14 +94,12 @@ if [[ -z "$DOMAIN" || "$DOMAIN" != "$SITE_DOMAIN" ]]; then
   exit 1
 fi
 
-# This revision still runs Yesterbox's own edge on ports 80/443. Once the
-# droplet edge owns them (after the cutover), deploying it would try to start
-# the old edge again, so only phase 2 or later may be deployed from then on.
-if [[ -n "$(sudo docker ps --quiet --filter "name=^/$EDGE_CONTAINER\$" --filter status=running)" ]]; then
-  echo "ERROR: $EDGE_CONTAINER (the droplet edge) is running, and this checkout still"
-  echo "       defines Yesterbox's own edge on ports 80/443. Do not deploy it after the cutover."
-  echo "       Fast-forward to phase 2 first, then rerun this script:"
-  echo "         git fetch origin main && git merge --ff-only origin/main"
+# The API trusts only the web service for X-Forwarded-*. If Yesterbox's former
+# edge is still serving the domain, the cutover hasn't happened yet: behind that
+# edge the API would see wrong client IPs and http, and CSRF checks would fail.
+if [[ -n "$(sudo docker ps --quiet --filter "name=^/$OLD_EDGE_CONTAINER\$" --filter status=running)" ]]; then
+  echo "ERROR: $OLD_EDGE_CONTAINER (Yesterbox's former edge) is still running."
+  echo "       Run the droplet-edge cutover first (docs/DEPLOYMENT.md, Cutover)."
   exit 1
 fi
 
