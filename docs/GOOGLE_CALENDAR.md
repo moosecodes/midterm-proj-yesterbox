@@ -13,7 +13,24 @@ Draft Queue includes a read-only availability checker beside the original email 
 
 The app uses its existing encrypted, account-scoped Google credential store. No new API key, database, or worker is needed for Calendar. Local OAuth redirect settings remain unchanged.
 
-## What the feedback means
+## Availability in generated replies
+
+When an email asks for a date or time to meet, **Generate suggested reply** checks the same calendars and writes your availability into the reply:
+
+| The sender | The reply |
+| --- | --- |
+| Offers a specific time | Says whether you are free then. If none of the times work, it suggests others. |
+| Names a day or period ("next week") | Lists free windows, for up to three days. |
+| Asks when you are available | Lists free windows from the next five weekdays. |
+
+- Without a stated time, windows are Monday to Friday, 9 AM to 5 PM in the browser's time zone. A meeting is assumed to take 30 minutes unless the email says otherwise.
+- Times are read and written in the browser's time zone, unless the sender names another.
+- OpenAI reads the email to work out which dates the sender means, which is one extra AI call for emails that appear to involve scheduling. Free/busy results are never sent to it: Yesterbox writes the availability sentences itself.
+- If Calendar access is missing, a lookup fails, or the dates have passed, the reply keeps a placeholder and the page explains why.
+- Questions a calendar cannot answer, such as a delivery date, keep their placeholder.
+- Nothing is accepted or booked. Check the dates and times before saving the draft.
+
+## What the manual check means
 
 - Inputs and displayed results use the browser's time zone; requests carry explicit UTC timestamps.
 - The selected range can cover at most 14 days. Available windows must fit the selected meeting duration.
@@ -21,12 +38,12 @@ The app uses its existing encrypted, account-scoped Google credential store. No 
 - The check includes evenings and weekends within the chosen range; it does not infer working hours or anyone else's availability.
 - At most 20 available windows are displayed. Results include the check time and can become stale as calendars change.
 - If any calendar fails or is omitted from Google's response, availability is reported as unknown rather than free. More than 50 owned calendars is explicitly unsupported.
-- The app does not read event titles/descriptions, save calendar results, send them to OpenAI, insert them into replies automatically, or create/update events. Review the windows and add relevant times to your working reply yourself.
+- The app does not read event titles/descriptions, send calendar results to OpenAI, or create/update events. Results of the manual check are not saved or added to the reply. Availability in a generated reply is stored as part of that encrypted working reply.
 
 ## Validation
 
 ```bash
-python -m pytest -q tests/test_calendar_availability.py
+python -m pytest -q tests/test_calendar_availability.py tests/test_reply_availability.py
 npm --prefix frontend run test:ui
 npm --prefix frontend run build
 ```

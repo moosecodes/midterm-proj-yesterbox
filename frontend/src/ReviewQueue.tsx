@@ -22,6 +22,16 @@ import { assessmentCoverage, getPriorityTotals, reviewQueue } from './review'
 import { createDraftSafety } from './draftSafety'
 import CalendarAvailability from './CalendarAvailability'
 
+const CALENDAR_NOTES = {
+  used: 'This reply states your availability from Google Calendar. Check the dates and times before saving; your calendar may have changed since.',
+  permission:
+    'This email asks about your availability, but Yesterbox cannot read your calendar. Sign in with Google again and allow the Calendar permission, or fill in the placeholder yourself.',
+  unavailable:
+    'This email asks about your availability, but your calendar could not be checked. Regenerate the reply to try again, or fill in the placeholder yourself.',
+  unresolved:
+    'This email asks about dates that have already passed or could not be understood. Fill in the placeholder yourself.',
+}
+
 export default function ReviewQueue({
   messages,
   assessments,
@@ -64,6 +74,8 @@ export default function ReviewQueue({
   const [savingLocal, setSavingLocal] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
   const [staleConversation, setStaleConversation] = useState(false)
+  // Tied to its message, so another email's note is never shown.
+  const [calendarNote, setCalendarNote] = useState<{ messageId: string; text: string } | null>(null)
   const [approvals, setApprovals] = useState<DraftApproval[]>([])
   const [gmailDrafts, setGmailDrafts] = useState<GmailDraft[]>([])
   const [draftsLoading, setDraftsLoading] = useState(false)
@@ -223,6 +235,7 @@ export default function ReviewQueue({
     setGenerating(true)
     setError(null)
     setLocalError(null)
+    setCalendarNote(null)
     try {
       const draft = await api.previewDraft(messageId)
       if (!draftSafetyRef.current.isCurrentPreview(messageId, requestId)) return
@@ -235,6 +248,8 @@ export default function ReviewQueue({
       setStaleConversation(draft.stale_conversation === true)
       setRevision(draft.revision)
       setSaved(false)
+      if (draft.calendar_status)
+        setCalendarNote({ messageId, text: CALENDAR_NOTES[draft.calendar_status] })
     } catch (err) {
       if (draftSafetyRef.current.isCurrentPreview(messageId, requestId))
         setError(err instanceof Error ? err.message : 'Unable to generate reply')
@@ -610,6 +625,11 @@ export default function ReviewQueue({
                       ? 'Regenerate suggested reply'
                       : 'Generate suggested reply'}
                 </button>
+                {reply && calendarNote?.messageId === selectedItem.message.message_id && (
+                  <p className="draft-notice" role="status">
+                    {calendarNote.text}
+                  </p>
+                )}
                 {reply && (
                   <div className="draft-editor">
                     <dl>

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **Replies state your availability from Google Calendar.** When an email asks
+  for a date or time to meet, the generated reply confirms or declines the times
+  offered, or suggests free ones. Calendar data is not sent to OpenAI. If the
+  calendar cannot be read, the reply keeps its placeholder and the page says why.
+
 ### Changed
 
 - **The inbox shows every message, not just the last few days.** It lists 25

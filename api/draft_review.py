@@ -6,11 +6,13 @@ import base64
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from googleapiclient.errors import HttpError
 
 from api.tenant import current_user, user_gmail_service
@@ -29,6 +31,18 @@ _last_preview = {}
 
 class PreviewRequest(BaseModel):
     message_id: str
+    # The browser's IANA time zone. Without it, a reply never states availability.
+    time_zone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("time_zone")
+    @classmethod
+    def known_time_zone(cls, value):
+        try:
+            if value is not None:
+                ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+            raise ValueError("Unknown time zone") from exc
+        return value
 
 class SaveRequest(BaseModel):
     message_id: str
@@ -155,6 +169,7 @@ def _reply_context(service, message_id):
         "references": _header(original, "References"), "thread_messages": messages,
         "stale_conversation": False,
         "body": body, "body_truncated": body_truncated,
+        "received": datetime.fromtimestamp(int(newest["internalDate"]) / 1000, timezone.utc),
     }
 
 
@@ -249,15 +264,23 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
     try:
         from api.reply_request_extractor import extract_reply_requests, format_email_for_reply
         from api.reply_composer import compose_structured_reply
+        from api.reply_availability import availability_answers
         from api.usage import usage_scope
 
         email_text = format_email_for_reply(context['subject'], context['to'], context['body'])
 
-        # All three AI calls must share the account's draft-preview usage scope.
+        # Every AI call must share the account's draft-preview usage scope.
         # This endpoint generates a preview only; it never writes to Gmail.
         with usage_scope(user_id, operation="draft_preview"):
             plan = extract_reply_requests(email_text)
-            text = compose_structured_reply(email_text, plan)
+            # Scheduling requests are answered from Google Calendar when possible;
+            # otherwise the reply keeps a placeholder for the owner to fill in.
+            availability, calendar_status = availability_answers(
+                user_id, email_text, plan,
+                received=context.get("received"), time_zone=payload.time_zone,
+            )
+            text = compose_structured_reply(
+                email_text, plan, **({"availability": availability} if availability else {}))
 
         if not text.strip() or len(text) > 8000:
             raise ValueError("Invalid draft text")
@@ -375,6 +398,7 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
         "synced": False,
         "revision": revision,
         "stale_conversation": context["stale_conversation"],
+        "calendar_status": calendar_status,
     }
 
 

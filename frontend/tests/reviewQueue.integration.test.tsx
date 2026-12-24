@@ -406,4 +406,23 @@ describe('ReviewQueue integration — unlocking a blocked conversation', () => {
     fireEvent.click(await screen.findByRole('button', { name: /I checked Gmail/ }))
     expect(mocks.resolveDraft).not.toHaveBeenCalled()
   })
+
+  it('says when a reply uses calendar availability, or why it could not', async () => {
+    mocks.previewDraft.mockResolvedValueOnce({ ...draft('email-a'), calendar_status: 'used' })
+    render(
+      <ReviewQueue
+        messages={messages}
+        assessments={assessments}
+        assessmentDate={null}
+        onInbox={vi.fn()}
+      />,
+    )
+    fireEvent.click(await screen.findByText('Approval request A'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate suggested reply' }))
+    await screen.findByText(/states your availability from Google Calendar/)
+    mocks.previewDraft.mockResolvedValueOnce({ ...draft('email-a'), calendar_status: 'permission' })
+    fireEvent.click(screen.getByRole('button', { name: 'Regenerate suggested reply' }))
+    await screen.findByText(/allow the Calendar permission/)
+    expect(screen.queryByText(/states your availability/)).toBeNull()
+  })
 })

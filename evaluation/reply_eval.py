@@ -2,7 +2,8 @@
 
 The pipeline under test is exactly what the web app runs for a reply preview:
 request extraction -> structured composition -> semantic validation ->
-deterministic quality checks. Nothing here drafts, saves or sends.
+deterministic quality checks. The Google Calendar step is left out, so scheduling
+requests keep their placeholders. Nothing here drafts, saves or sends.
 
 Dry-run is the default and makes no requests:
 

@@ -109,10 +109,8 @@ def availability(service, payload):
             "more_available": len(free) > 20}
 
 
-@router.post("/availability")
-def check_availability(payload: AvailabilityRequest, request: Request,
-                       user_id: str = Depends(current_user)):
-    require_csrf(request)
+def query_availability(user_id, payload):
+    """availability() for an account; every failure is an HTTPException."""
     try:
         return availability(calendar_service(user_id), payload)
     except RefreshError as exc:
@@ -125,3 +123,10 @@ def check_availability(payload: AvailabilityRequest, request: Request,
         raise
     except Exception as exc:
         raise HTTPException(502, "Unable to check calendar availability") from exc
+
+
+@router.post("/availability")
+def check_availability(payload: AvailabilityRequest, request: Request,
+                       user_id: str = Depends(current_user)):
+    require_csrf(request)
+    return query_availability(user_id, payload)

@@ -76,6 +76,8 @@ export type DraftPreview = {
   stale_conversation: boolean
   revision: number
   synced?: boolean
+  /** How scheduling requests were handled; null when the email has none. */
+  calendar_status?: 'used' | 'permission' | 'unavailable' | 'unresolved' | null
 }
 export type DraftApproval = {
   thread_id: string
@@ -218,7 +220,10 @@ export const api = {
     return request<DraftPreview>('/api/v2/drafts/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
-      body: JSON.stringify({ message_id: messageId }),
+      body: JSON.stringify({
+        message_id: messageId,
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }),
     })
   },
   async saveDraft(messageId: string, body: string, revision?: number): Promise<DraftSaved> {

@@ -627,3 +627,31 @@ def test_too_long_email_rejects_partial_preview_without_ai_or_gmail(monkeypatch)
     assert 'omitted' in exc.value.detail
     assert gmail.saved == []
     assert local_drafts.load('user-too-long', '18abcdef0123456') is None
+
+
+@pytest.mark.parametrize("answers, status", [({"R1": "I'm available then."}, "used"), ({}, "permission")])
+def test_preview_passes_calendar_answers_to_the_composer(monkeypatch, answers, status):
+    from api import reply_availability, reply_composer, reply_request_extractor
+    from api.reply_planning import ReplyPlan
+
+    monkeypatch.setattr(dr, "require_csrf", lambda request: None)
+    monkeypatch.setattr(dr, "_throttle_preview", lambda user: None)
+    monkeypatch.setattr(dr, "user_gmail_service", lambda user: Gmail())
+    monkeypatch.setattr(dr, "_body_text_with_status", lambda payload: ("Are you free Thursday?", False))
+    monkeypatch.setattr(reply_request_extractor, "extract_reply_requests", lambda text: ReplyPlan(requests=[]))
+    seen = {}
+
+    def lookup(user_id, email_text, plan, **kwargs):
+        seen.update(kwargs, user_id=user_id)
+        return answers, status
+
+    monkeypatch.setattr(reply_availability, "availability_answers", lookup)
+    monkeypatch.setattr(reply_composer, "compose_structured_reply",
+                        lambda text, plan, availability=None: str(availability))
+    result = dr.preview_draft(
+        dr.PreviewRequest(message_id="18abcdef0123456", time_zone="America/Chicago"),
+        SimpleNamespace(), "user-calendar")
+    assert result["calendar_status"] == status
+    assert result["body"] == str(answers or None)
+    assert seen["user_id"] == "user-calendar" and seen["time_zone"] == "America/Chicago"
+    assert seen["received"].timestamp() == 0.01

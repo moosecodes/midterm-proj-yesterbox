@@ -13,10 +13,15 @@ def render_structured_reply(
     plan: ReplyPlan,
     *,
     verify_semantics: bool = False,
+    availability: dict[str, str] | None = None,
 ) -> str:
     """Validate and render a structured reply as plain text.
 
     Production callers must enable semantic verification explicitly.
+
+    availability maps request IDs to sentences written from the owner's
+    calendar (api.reply_availability). They replace the model's placeholder
+    answers after validation, so the model never sees calendar data.
     """
     validate_reply_mapping(reply, plan)
 
@@ -28,7 +33,7 @@ def render_structured_reply(
     answers_by_id = {
         answer.request_id: answer.text.strip()
         for answer in reply.answers
-    }
+    } | (availability or {})
 
     sections = []
 
@@ -43,7 +48,12 @@ def render_structured_reply(
 
     text = "\n\n".join(sections).strip()
 
-    findings = validate_reply_quality(text, plan)
+    # Requests answered from the calendar no longer need a placeholder.
+    unanswered = ReplyPlan(requests=[
+        request for index, request in enumerate(plan.requests, start=1)
+        if f"R{index}" not in (availability or {})
+    ])
+    findings = validate_reply_quality(text, unanswered)
 
     if findings:
         codes = ", ".join(finding.code for finding in findings)

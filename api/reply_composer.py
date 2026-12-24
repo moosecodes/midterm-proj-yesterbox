@@ -352,10 +352,18 @@ def _safe_validation_problems(exc) -> list[str]:
     return problems
 
 
-def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
+def compose_structured_reply(
+    email_text: str,
+    plan: ReplyPlan,
+    *,
+    availability: dict[str, str] | None = None,
+) -> str:
     """Generate, verify, and render a structured email reply.
 
     Retries once when semantic validation fails.
+
+    availability holds calendar-based answers by request ID; it is applied when
+    rendering and is never sent to the model.
 
     Both attempts must pass the same validation requirements.
     All OpenAI calls use tenant-scoped quota accounting.
@@ -445,6 +453,7 @@ def compose_structured_reply(email_text: str, plan: ReplyPlan) -> str:
                 structured,
                 plan,
                 verify_semantics=True,
+                availability=availability,
             )
 
         except ValueError as exc:
