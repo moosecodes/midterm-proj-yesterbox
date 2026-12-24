@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **The inbox shows every message, not just the last few days.** It lists 25
+  messages per page, newest first, with Newer and Older buttons, and the counts
+  now cover the whole inbox. Search and filters apply to the current page. The
+  list asks Gmail for message headers only, never bodies.
+- **Assessments cover today and the previous 7 days**, up from 3. Each run can
+  include more emails, so it may use more of a user's AI quota. Older messages
+  appear in the inbox without a priority.
 - **Production images are built by GitHub Actions, not on the server.** CI
   pushes them to GitHub Container Registry once a commit on `main` passes, and
   `deploy/deploy-production.sh` pulls the ones for the commit it deploys.
