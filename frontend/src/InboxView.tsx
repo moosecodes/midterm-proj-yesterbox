@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDownUp, ArrowLeft, AlertCircle, Search, X, Paperclip } from 'lucide-react'
+import {
+  ArrowDownUp,
+  ArrowLeft,
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  X,
+  Paperclip,
+} from 'lucide-react'
 import { api, type Message, type Assessment, type MessageDetail } from './api'
 
 type Priority = 'all' | 'high' | 'medium' | 'low' | 'unassessed'
 type Sort = 'newest' | 'oldest' | 'priority'
 const PRIORITY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 }
 const rank = (p?: string) => PRIORITY_RANK[p?.toLowerCase() || ''] ?? 3
+export const PAGE_SIZE = 25
 const dateNumber = (value: string) => {
   const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value)
   return match ? new Date(Number(match[3]), Number(match[1]) - 1, Number(match[2])).getTime() : 0
@@ -16,11 +26,22 @@ export default function InboxView({
   assessments,
   count,
   focusId,
+  page = 1,
+  total = count,
+  hasNext = false,
+  pageBusy = false,
+  onPage,
 }: {
   messages: Message[]
   assessments: Assessment[]
   count: number
   focusId?: string | null
+  /** 1-based page number; pages hold up to PAGE_SIZE messages. */
+  page?: number
+  total?: number
+  hasNext?: boolean
+  pageBusy?: boolean
+  onPage?: (direction: 1 | -1) => void
 }) {
   const [query, setQuery] = useState('')
   const [priority, setPriority] = useState<Priority>('all')
@@ -91,9 +112,12 @@ export default function InboxView({
       <section className="panel inbox-browser">
         <div className="panel-title">
           <div>
-            <h2>Recent emails</h2>
+            <h2>Inbox</h2>
             <p>
-              {filtered.length} shown of {count} loaded
+              {count
+                ? `${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + count} of ${total}`
+                : `0 of ${total}`}
+              {filtered.length !== count && ` · ${filtered.length} match`}
             </p>
           </div>
           <ArrowDownUp size={17} />
@@ -155,9 +179,30 @@ export default function InboxView({
           })}
           {!filtered.length && <p className="empty">No messages match these filters.</p>}
         </div>
+        {onPage && (page > 1 || hasNext) && (
+          <nav className="inbox-pager" aria-label="Inbox pages">
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => onPage(-1)}
+              disabled={pageBusy || page <= 1}
+            >
+              <ChevronLeft size={16} /> Newer
+            </button>
+            <span>Page {page}</span>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => onPage(1)}
+              disabled={pageBusy || !hasNext}
+            >
+              Older <ChevronRight size={16} />
+            </button>
+          </nav>
+        )}
         <p className="inbox-hint">
-          Filters apply to the recent messages already loaded. Priority comes from your latest
-          completed assessment.
+          Shows {PAGE_SIZE} messages per page, newest first. Filters apply to this page. Priority
+          comes from your latest completed assessment.
         </p>
       </section>
       <section className="panel inbox-reading-panel" aria-live="polite">

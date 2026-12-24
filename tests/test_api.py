@@ -42,14 +42,14 @@ class ApiTests(unittest.TestCase):
             "sender": "Sender <sender@example.org>", "subject": "Hello",
             "body": "PRIVATE BODY", "gmail_thread_id": "thread-1",
         }]).set_index("email_id")
-        with patch("api.main.inbox_reader", return_value=df) as fetch, patch(
+        with patch("api.main.inbox_listing", return_value=(df, None, 1)) as fetch, patch(
             "legacy.gmail_auth.get_gmail_profile", return_value={"emailAddress": "owner@example.org"}
         ):
             response = self.client.get("/api/v1/inbox", headers={"x-api-key": "test-local-key"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["count"], 1)
         self.assertNotIn("PRIVATE BODY", response.text)
-        fetch.assert_called_once_with(service)
+        fetch.assert_called_once_with(service, None)
 
     def test_inbox_failure_hides_upstream_details(self):
         app.dependency_overrides[gmail_client] = lambda: object()

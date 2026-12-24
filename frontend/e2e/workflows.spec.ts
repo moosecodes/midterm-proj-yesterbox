@@ -94,7 +94,13 @@ async function mockBackend(page: Page, options: MockOptions = {}) {
     if (path === '/auth/csrf' && method === 'GET')
       return respond(route, { csrf_token: 'offline-csrf-token' })
     if (path === '/api/v2/inbox' && method === 'GET')
-      return respond(route, { account: 'demo@example.test', count: 2, messages: MESSAGES })
+      return respond(route, {
+        account: 'demo@example.test',
+        count: 2,
+        total: 2,
+        next_page_token: null,
+        messages: MESSAGES,
+      })
     if (path === '/api/v2/jobs' && method === 'GET') return respond(route, { jobs })
     if (path === '/api/v2/jobs/job-completed' && method === 'GET')
       return respond(route, COMPLETED_JOB)

@@ -1050,6 +1050,23 @@ footer {
   justify-self: start;
   grid-column: 1 / -1;
 }
+.inbox-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 22px 0;
+  font-size: 13px;
+}
+.inbox-pager button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.inbox-pager button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
 .inbox-hint {
   font-size: 11px;
   color: #b5bdc9;

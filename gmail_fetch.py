@@ -13,6 +13,8 @@ from googleapiclient.errors import HttpError
 from legacy.gmail_auth import get_gmail_service
 
 TZ = ZoneInfo("America/Chicago")
+# fetch_emails (used by assessments) covers today plus this many previous days.
+ASSESSMENT_DAYS = 7
 
 
 class HTMLToText(HTMLParser):
@@ -44,7 +46,7 @@ def extract_body(email):
 def get_date_bounds(now=None):
     """Return timezone-aware [start, end) calendar-day boundaries."""
     today = (now or datetime.now(TZ)).astimezone(TZ).date()
-    start = datetime.combine(today - timedelta(days=3), time.min, tzinfo=TZ)
+    start = datetime.combine(today - timedelta(days=ASSESSMENT_DAYS), time.min, tzinfo=TZ)
     end = datetime.combine(today + timedelta(days=1), time.min, tzinfo=TZ)
     return start, end
 
@@ -130,11 +132,81 @@ def fetch_emails(gmail_service=None):
     return pd.DataFrame(rows).set_index("email_id")
 
 
+LISTING_HEADERS = ["From", "Subject", "To", "Message-ID"]
+INBOX_PAGE_SIZE = 25
+
+
+def fetch_inbox_listing(gmail_service, page_token=None, page_size=INBOX_PAGE_SIZE):
+    """Return one page of inbox message metadata, newest first, with no date limit.
+
+    For the inbox view only. Returns (frame, next_page_token, total): pass
+    next_page_token back to get the following page; it is None on the last
+    page. total is the number of messages in the inbox.
+
+    It requests format="metadata", so Gmail sends headers but no bodies or
+    attachments, and the frame has no "body" column. Assessments keep using
+    fetch_emails and its date window.
+    """
+    service = gmail_service
+    messages = service.users().messages()
+    rows = []
+    skipped = 0
+
+    result = messages.list(
+        userId="me",
+        labelIds=["INBOX"],
+        maxResults=page_size,
+        pageToken=page_token,
+    ).execute(num_retries=3)
+
+    for item in result.get("messages", []):
+        message_id = item.get("id")
+        if not message_id:
+            skipped += 1
+            continue
+        try:
+            msg = messages.get(
+                userId="me", id=message_id, format="metadata",
+                metadataHeaders=LISTING_HEADERS,
+            ).execute(num_retries=3)
+        except HttpError as exc:
+            if int(exc.resp.status) in (404, 410):
+                skipped += 1
+                continue
+            raise
+
+        try:
+            headers = {
+                h.get("name", "").lower(): h.get("value", "")
+                for h in msg.get("payload", {}).get("headers", [])
+            }
+            received = datetime.fromtimestamp(int(msg["internalDate"]) / 1000, TZ)
+            rows.append({
+                "email_id": msg["id"],
+                "date_received": received.strftime("%m/%d/%Y"),
+                "sender": headers.get("from", ""),
+                "subject": headers.get("subject", ""),
+                "main_recipient": headers.get("to", ""),
+                "gmail_thread_id": msg["threadId"],
+                "rfc822_message_id": headers.get("message-id", ""),
+            })
+        except (KeyError, TypeError, ValueError, OverflowError):
+            skipped += 1
+
+    if skipped:
+        print(f"WARNING: {skipped} Gmail message(s) skipped from the inbox listing.")
+
+    label = service.users().labels().get(userId="me", id="INBOX").execute(num_retries=3)
+    total = int(label.get("messagesTotal", 0))
+    frame = pd.DataFrame(rows).set_index("email_id") if rows else pd.DataFrame()
+    return frame, result.get("nextPageToken") or None, total
+
+
 if __name__ == "__main__":
     df = fetch_emails()
 
     today = datetime.now(TZ).date()
-    print(f"\nDate range: {today - timedelta(days=3)} through {today}")
+    print(f"\nDate range: {today - timedelta(days=ASSESSMENT_DAYS)} through {today}")
     print(f"Total emails retrieved: {len(df)}")
 
     if not df.empty:

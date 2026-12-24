@@ -7,7 +7,7 @@ import os
 import secrets
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Yesterbox API", version="2.1.3")
@@ -28,8 +28,17 @@ class InboxItem(BaseModel):
 
 class InboxResponse(BaseModel):
     account: str
+    # Messages on this page (at most 25).
     count: int = Field(ge=0)
     messages: list[InboxItem]
+    # Messages in the whole inbox.
+    total: int = Field(ge=0)
+    # Pass as page_token for the next page; None on the last page.
+    next_page_token: str | None = None
+
+
+# Gmail page tokens are opaque; accept only a short, plain token.
+PageToken = Annotated[str | None, Query(max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]
 
 
 def require_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
@@ -58,19 +67,25 @@ def inbox_reader(service):
     return fetch_emails(gmail_service=service)
 
 
+def inbox_listing(service, page_token=None):
+    """One page of 25 inbox messages' metadata, with no date limit, for the inbox view."""
+    from gmail_fetch import fetch_inbox_listing
+    return fetch_inbox_listing(service, page_token=page_token)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "yesterbox-api"}
 
 
 @app.get("/api/v1/inbox", response_model=InboxResponse, dependencies=[Depends(require_api_key)])
-def inbox(service=Depends(gmail_client)):
+def inbox(page_token: PageToken = None, service=Depends(gmail_client)):
     """Return only minimal inbox metadata; never expose message bodies."""
     from legacy.gmail_auth import get_gmail_profile
 
     try:
         account = get_gmail_profile(service)["emailAddress"]
-        df = inbox_reader(service)
+        df, next_page_token, total = inbox_listing(service, page_token)
         messages = [
             InboxItem(
                 message_id=str(message_id),
@@ -85,7 +100,8 @@ def inbox(service=Depends(gmail_client)):
     except Exception as exc:
         # Do not return email contents, access tokens or upstream error details.
         raise HTTPException(status_code=502, detail="Unable to retrieve inbox") from exc
-    return InboxResponse(account=account, count=len(messages), messages=messages)
+    return InboxResponse(account=account, count=len(messages), messages=messages,
+                         total=total, next_page_token=next_page_token)
 
 class AssessmentItem(BaseModel):
     message_id: str

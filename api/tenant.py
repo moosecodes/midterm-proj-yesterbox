@@ -1,13 +1,16 @@
 """Session-authenticated account API. Never accepts identity from headers."""
 import json
-from typing import Literal
+from typing import Annotated, Literal
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 from api.account_store import load_credentials, CredentialStoreError, CredentialDecryptionError
 from api import session_store
 from api.web_auth import require_csrf
 from api.jobs import create_job, get_owned_job, list_owned_jobs
+
+# Gmail page tokens are opaque; accept only a short, plain token.
+PageToken = Annotated[str | None, Query(max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]
 
 router = APIRouter(prefix="/api/v2", tags=["account-api"])
 
@@ -90,13 +93,15 @@ def export_account_data(request: Request, user_id: str = Depends(current_user)):
 
 
 @router.get("/inbox")
-def inbox(user_id: str = Depends(current_user)):
-    from gmail_fetch import fetch_emails
+def inbox(page_token: PageToken = None, user_id: str = Depends(current_user)):
+    """One page of 25 inbox messages. Pass next_page_token back as page_token."""
+    from gmail_fetch import fetch_inbox_listing
     try:
         service = user_gmail_service(user_id)
         account = service.users().getProfile(userId="me").execute()["emailAddress"]
-        frame = fetch_emails(gmail_service=service)
-        return {"account": account, "count": len(frame), "messages": [
+        frame, next_page_token, total = fetch_inbox_listing(service, page_token=page_token)
+        return {"account": account, "count": len(frame), "total": total,
+                "next_page_token": next_page_token, "messages": [
             {"message_id": str(i), "date_received": str(r["date_received"]),
              "sender": str(r["sender"]), "subject": str(r["subject"])}
             for i, r in frame.iterrows()]}

@@ -28,7 +28,16 @@ export type MessageDetail = {
   truncated: boolean
   has_attachments: boolean
 }
-export type Inbox = { account: string; count: number; messages: Message[] }
+export type Inbox = {
+  account: string
+  /** Messages on this page (at most 25). */
+  count: number
+  /** Messages in the whole inbox. */
+  total: number
+  /** Token for the next page; null on the last page. */
+  next_page_token: string | null
+  messages: Message[]
+}
 export type Assessment = {
   message_id: string
   category: string
@@ -167,7 +176,10 @@ export const api = {
   },
   me: () => request<Session>('/auth/me'),
   metrics: () => request<OperationalMetrics>('/api/v2/metrics'),
-  inbox: () => request<Inbox>('/api/v2/inbox'),
+  inbox: (pageToken?: string) =>
+    request<Inbox>(
+      pageToken ? `/api/v2/inbox?page_token=${encodeURIComponent(pageToken)}` : '/api/v2/inbox',
+    ),
   message: (id: string) => request<MessageDetail>(`/api/v2/messages/${encodeURIComponent(id)}`),
   jobs: () => request<{ jobs: Job[] }>('/api/v2/jobs?limit=25&offset=0'),
   job: (id: string) => request<Job>(`/api/v2/jobs/${encodeURIComponent(id)}`),

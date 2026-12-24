@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowRight,
@@ -62,6 +62,11 @@ function App() {
   const [view, setView] = usePageNavigation()
   const [inboxFocus, setInboxFocus] = useState<string | null>(null)
   const [inbox, setInbox] = useState<InboxType | null>(null)
+  // Page tokens for the inbox pages after the first; the last one is the
+  // current page. Empty means the first page.
+  const inboxTokens = useRef<string[]>([])
+  const currentInboxToken = () => inboxTokens.current[inboxTokens.current.length - 1]
+  const [inboxPageBusy, setInboxPageBusy] = useState(false)
   const [jobs, setJobs] = useState<Job[]>([])
   const [selectedJob, setSelectedJob] = useState<Job | null>(null)
   const [googleStatus, setGoogleStatus] = useState<'checking' | 'connected' | 'unavailable'>(
@@ -107,7 +112,7 @@ function App() {
     if (!silent) setBusy(true)
     try {
       const [newInbox, history] = await Promise.all([
-        api.inbox().then(
+        api.inbox(currentInboxToken()).then(
           (result) => {
             setGoogleStatus('connected')
             return result
@@ -194,12 +199,34 @@ function App() {
       setError(e instanceof Error ? e.message : 'Unable to open job')
     }
   }
+  async function changeInboxPage(direction: 1 | -1) {
+    const previous = inboxTokens.current
+    if (direction === 1) {
+      if (!inbox?.next_page_token) return
+      inboxTokens.current = [...previous, inbox.next_page_token]
+    } else {
+      if (!previous.length) return
+      inboxTokens.current = previous.slice(0, -1)
+    }
+    setInboxPageBusy(true)
+    try {
+      setInbox(await api.inbox(currentInboxToken()))
+      setError(null)
+    } catch (e) {
+      inboxTokens.current = previous
+      setError(e instanceof Error ? e.message : 'Unable to load inbox page')
+    } finally {
+      setInboxPageBusy(false)
+    }
+  }
+
   async function logout() {
     try {
       await api.logout()
       setSession(null)
       setGoogleStatus('checking')
       setInbox(null)
+      inboxTokens.current = []
       setJobs([])
       setSelectedJob(null)
     } catch (e) {
@@ -221,6 +248,7 @@ function App() {
       setSession(null)
       setGoogleStatus('checking')
       setInbox(null)
+      inboxTokens.current = []
       setJobs([])
       setSelectedJob(null)
       setError(
@@ -345,7 +373,7 @@ function App() {
           >
             <Icon size={18} />
             {label}
-            {id === 'inbox' && inbox && <span className="nav-count">{inbox.count}</span>}
+            {id === 'inbox' && inbox && <span className="nav-count">{inbox.total}</span>}
           </button>
         ))}
         <div className="sidebar-bottom">
@@ -431,7 +459,7 @@ function App() {
                 {view === 'overview'
                   ? 'The important things, without the noise.'
                   : view === 'inbox'
-                    ? `Messages from the last 3 days for ${inbox?.account || 'your Gmail account'}`
+                    ? `All inbox messages for ${inbox?.account || 'your Gmail account'}`
                     : view === 'review'
                       ? 'Prioritized reply recommendations. Your decision is final.'
                       : view === 'jobs'
@@ -519,8 +547,8 @@ function App() {
               <div className="stat-grid">
                 <Stat
                   icon={<Mail size={20} />}
-                  label="Recent messages"
-                  value={inbox?.count ?? '—'}
+                  label="Inbox messages"
+                  value={inbox?.total ?? '—'}
                   detail="From your Gmail inbox"
                 />
                 <Stat
@@ -565,6 +593,11 @@ function App() {
               assessments={assessments}
               count={inbox?.count || 0}
               focusId={inboxFocus}
+              page={inboxTokens.current.length + 1}
+              total={inbox?.total || 0}
+              hasNext={!!inbox?.next_page_token}
+              pageBusy={inboxPageBusy}
+              onPage={(direction) => void changeInboxPage(direction)}
             />
           )}
           {view === 'review' && (
