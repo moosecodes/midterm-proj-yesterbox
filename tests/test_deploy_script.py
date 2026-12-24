@@ -20,6 +20,7 @@ GIT = r'''#!/usr/bin/env bash
 case "$*" in
   "branch --show-current") echo "${STUB_BRANCH:-main}" ;;
   "status --porcelain") printf '%s' "${STUB_DIRTY:-}" ;;
+  "rev-parse HEAD") echo abc1234 ;;
   "log -1 --oneline") echo "abc1234 release" ;;
   *) echo "git $*" >> "$STUB_LOG" ;;
 esac
@@ -32,6 +33,7 @@ if [[ "$2" != "compose" ]]; then
   shift 1
   echo "docker $*" >> "$STUB_LOG"
   [[ "$1" == ps && "$*" == *"name=^/deploy-edge-1\$"* && -n "${STUB_OLD_EDGE_RUNNING:-}" ]] && echo old-edge-id
+  [[ "$1" == pull && -n "${STUB_PULL_FAILS:-}" && "$2" == *"/$STUB_PULL_FAILS:"* ]] && exit 1
   exit 0
 fi
 shift 6
@@ -84,7 +86,8 @@ def run(tmp_path):
     return _run
 
 
-CHANGES = ('git fetch', 'git merge', 'compose build', 'compose stop', 'compose up')
+REPO = 'ghcr.io/moosecodes/midterm-proj-yesterbox'
+CHANGES = ('git fetch', 'git merge', 'docker pull', 'docker tag', 'compose stop', 'compose up')
 
 
 def test_dry_run_reports_worker_state_and_changes_nothing(run):
@@ -103,7 +106,10 @@ def test_deploy_stops_then_restarts_a_running_worker(run):
     assert result.returncode == 0, result.stdout + result.stderr
     order = [calls.index(step) for step in (
         'git merge --ff-only origin/main',
-        'compose build api worker web',
+        f'docker pull {REPO}/api:abc1234',
+        f'docker pull {REPO}/web:abc1234',
+        f'docker tag {REPO}/api:abc1234 yesterbox-api:production',
+        f'docker tag {REPO}/web:abc1234 yesterbox-web:production',
         'compose stop --timeout 30 worker',
         'compose up -d --no-build --no-deps api web',
         'compose up -d --no-build --no-deps worker',
@@ -114,6 +120,22 @@ def test_deploy_stops_then_restarts_a_running_worker(run):
     assert worker_running is True and 'Deployment successful' in result.stdout
     assert 'edge-caddy-1 is not running' in result.stdout
     assert not [call for call in calls if call.startswith('docker exec')]
+
+
+@pytest.mark.parametrize('missing', ['api', 'web'])
+def test_missing_image_stops_before_anything_is_replaced(run, missing):
+    result, calls, worker_running = run(worker_running=True, STUB_PULL_FAILS=missing)
+    assert result.returncode == 1
+    assert f'Could not pull {REPO}/{missing}:abc1234' in result.stdout
+    assert not [call for call in calls if call.startswith(('docker tag', 'compose stop', 'compose up'))]
+    assert worker_running is True
+
+
+def test_ci_publishes_the_images_the_script_pulls():
+    workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+    assert f'IMAGE_REPO: {REPO}\n' in workflow and f'IMAGE_REPO="{REPO}"\n' in SCRIPT.read_text()
+    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in workflow
+    assert 'needs: [python, frontend, api-image]' in workflow
 
 
 def test_deploy_starts_a_worker_that_was_not_running(run):

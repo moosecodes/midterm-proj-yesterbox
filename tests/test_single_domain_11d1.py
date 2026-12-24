@@ -11,7 +11,8 @@ def test_web_serves_spa_and_proxies_auth_api():
     assert 'try_files {path} /index.html' in caddy
     assert 'file_server' in caddy
     assert 'reverse_proxy api:8000' in caddy
-    assert 'Dockerfile.web' in COMPOSE
+    assert 'image: yesterbox-web:production' in COMPOSE
+    assert 'build:' not in COMPOSE  # images are built in CI, never on the server
     assert "'8000:8000'" not in COMPOSE
     assert "--forwarded-allow-ips '*'" not in COMPOSE
     assert 'ipv4_address: 172.30.77.11' in COMPOSE

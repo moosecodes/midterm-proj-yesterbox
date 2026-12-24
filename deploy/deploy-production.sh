@@ -4,6 +4,9 @@
 #   deploy/deploy-production.sh --dry-run   run every read-only check, change nothing
 #   deploy/deploy-production.sh             deploy
 #
+# Nothing is built here. CI builds the images for every commit on main and
+# pushes them to GHCR; this script pulls the ones for the commit it deploys.
+#
 # Run it as the deploy user, not with sudo: it calls sudo for Docker itself.
 #
 # The script owns the worker's lifecycle: a running worker is stopped before
@@ -15,6 +18,8 @@ cd "$(dirname "$0")/.."
 
 COMPOSE_FILE="deploy/compose.production.yaml"
 ENV_FILE=".env.production.local"
+# Where CI's publish job pushes the images, tagged with the full commit SHA.
+IMAGE_REPO="ghcr.io/moosecodes/midterm-proj-yesterbox"
 # The web service's loopback address (its ports: entry in the Compose file).
 WEB_URL="http://127.0.0.1:8080"
 # Yesterbox's site block for the droplet edge; installed by install-edge-site.sh.
@@ -114,7 +119,7 @@ fi
 
 if [[ "$DRY_RUN" == "true" ]]; then
   echo "==> Dry run completed. No deployment performed."
-  echo "A real run would: fetch and fast-forward main, build api/worker/web,"
+  echo "A real run would: fetch and fast-forward main, pull its api and web images,"
   echo "stop the worker if running, replace api and web, wait for API health,"
   echo "start the worker, check web on $WEB_URL, install the edge site file"
   echo "(once /opt/edge exists), and check https://$DOMAIN/health."
@@ -141,8 +146,22 @@ git merge --ff-only origin/main
 echo "==> Validating Docker Compose for the fetched revision"
 "${COMPOSE[@]}" config --quiet
 
-echo "==> Building production images"
-"${COMPOSE[@]}" build api worker web
+# Pull both images before tagging either, so a missing one changes nothing.
+REVISION=$(git rev-parse HEAD)
+echo "==> Pulling production images for $REVISION"
+for name in api web; do
+  if ! sudo docker pull "$IMAGE_REPO/$name:$REVISION"; then
+    echo "ERROR: Could not pull $IMAGE_REPO/$name:$REVISION. Nothing was replaced."
+    echo "       Check that the CI run for this commit has finished and passed, and that"
+    echo "       the package is public (or that root on this server is logged in to ghcr.io)."
+    exit 1
+  fi
+done
+for name in api web; do
+  sudo docker tag "$IMAGE_REPO/$name:$REVISION" "yesterbox-$name:production"
+  # Drop only the registry tag, so 'docker image prune' can clear old releases.
+  sudo docker rmi "$IMAGE_REPO/$name:$REVISION" >/dev/null
+done
 
 if [[ "$worker_was_running" == "true" ]]; then
   echo "==> Stopping worker"

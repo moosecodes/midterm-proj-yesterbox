@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Production images are built by GitHub Actions, not on the server.** CI
+  pushes them to GitHub Container Registry once a commit on `main` passes, and
+  `deploy/deploy-production.sh` pulls the ones for the commit it deploys.
+
 ## 2.1.3 — make the sign-in message easy to see
 
 ### Fixed

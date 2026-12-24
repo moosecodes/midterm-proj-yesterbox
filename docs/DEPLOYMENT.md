@@ -51,9 +51,29 @@ compares the browser's `Origin` with `request.base_url`. Uvicorn fills both from
 Port 8080 is bound to loopback, so only processes on the droplet can reach
 `web` and set those headers.
 
+### Images
+
+Nothing is built on the droplet. When a push to `main` passes the Python,
+React and API image jobs, the `publish-images` job in
+`.github/workflows/ci.yml` builds two images, checks them and pushes them to
+GitHub Container Registry, tagged with the full commit SHA:
+
+- `ghcr.io/moosecodes/midterm-proj-yesterbox/api` (used by `api` and `worker`)
+- `ghcr.io/moosecodes/midterm-proj-yesterbox/web`
+
+The deploy script pulls the images for the commit it deploys and tags them
+`yesterbox-api:production` and `yesterbox-web:production`, the names in the
+Compose file. If either image is missing, it stops before replacing anything.
+
+The droplet needs no registry login while both packages are public. They hold
+only code from this public repository; secrets stay in `.env.production.local`
+and the mounted credentials file. If a package is private, either make it
+public in its GitHub package settings or run `sudo docker login ghcr.io` once
+with a token that has only `read:packages`.
+
 ### Deploying
 
-Run as the deploy user on the droplet, from `main`:
+Wait for the commit's CI run to pass. Then run as the deploy user on the droplet, from `main`:
 
 ```bash
 cd /opt/yesterbox/app
@@ -66,7 +86,11 @@ they are always safe. The script merges `origin/main` too, but it keeps running
 the copy of itself it started with, so a new version only takes effect on the
 following run.
 
-The script builds and replaces `api` and `web`, restarts the worker, checks
+> **The first deploy after the move to CI-built images must include the first
+> two lines.** The older script would stop the worker and then fail, because
+> the new Compose file has nothing to build.
+
+The script pulls the images, replaces `api` and `web`, restarts the worker, checks
 `http://127.0.0.1:8080/health`, runs `deploy/install-edge-site.sh`, and checks
 `https://<domain>/health`. Before changing anything it stops if the domain in
 `deploy/yesterbox.caddy` differs from `YESTERBOX_DOMAIN`, or if Yesterbox's
