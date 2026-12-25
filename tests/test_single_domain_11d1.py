@@ -62,3 +62,10 @@ def test_web_image_requires_reproducible_frontend_build_and_pins_caddy():
     assert 'COPY --from=frontend-build' in dockerfile
     assert 'COPY deploy/web.Caddyfile /etc/caddy/Caddyfile' in dockerfile
     assert 'FROM caddy:2.10.2-alpine' in dockerfile
+
+
+def test_page_is_revalidated_and_only_built_assets_are_cached():
+    caddy = (ROOT / 'deploy/web.Caddyfile').read_text()
+    assert 'header ?Cache-Control "no-cache"' in caddy
+    assert 'header @built Cache-Control "public, max-age=31536000, immutable"' in caddy
+    assert 'path /assets/*\n            file\n' in caddy  # a missing asset is not cached

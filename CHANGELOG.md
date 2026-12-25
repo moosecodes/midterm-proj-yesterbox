@@ -33,6 +33,8 @@
   limits how fast messages can be read and reports it as a refusal. Messages are
   now read at a pace within that limit, and a rate-limited assessment is retried.
 - **A missing Gmail permission has its own message**, which says how to fix it.
+- **Browsers check for a new version after a deploy.** The page was sent without
+  caching instructions, so an old copy could stay in use.
 
 ## 2.1.3 — make the sign-in message easy to see
 
