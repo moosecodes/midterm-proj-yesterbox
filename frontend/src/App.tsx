@@ -44,6 +44,8 @@ const FAILURE_TEXT: Record<string, string> = {
   google_credentials_unavailable: 'Stored Google credentials could not be read.',
   google_authorization_expired: 'Google access has expired. Sign in with Google again.',
   google_access_denied: 'Google denied access to this mailbox.',
+  google_permissions_missing:
+    'Yesterbox does not have permission to read this mailbox. Sign in with Google again and leave the Gmail permissions ticked.',
   google_disconnected: 'Cancelled because Google was disconnected.',
   retry_exhausted: 'The assessment kept failing and retries ran out.',
   worker_interrupted: 'The worker stopped before the assessment finished.',

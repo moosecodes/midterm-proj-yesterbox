@@ -18,7 +18,8 @@ MAX_SCAN = 1000
 SAFE_ERROR_CODES = frozenset({
     'assessment_failed', 'worker_interrupted', 'retry_exhausted', 'temporary_failure',
     'google_not_connected', 'google_connection_invalid', 'google_credentials_unavailable',
-    'google_authorization_expired', 'google_access_denied', 'google_disconnected',
+    'google_authorization_expired', 'google_access_denied', 'google_permissions_missing',
+    'google_disconnected',
     'ai_budget_exceeded', 'ai_budget_unavailable',
 })
 

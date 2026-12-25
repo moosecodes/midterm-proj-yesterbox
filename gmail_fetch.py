@@ -1,6 +1,7 @@
 
 import base64
 import binascii
+import time as clock
 from datetime import datetime, timedelta, time
 from email import policy
 from email.parser import BytesParser
@@ -12,6 +13,11 @@ from googleapiclient.errors import HttpError
 
 from legacy.gmail_auth import get_gmail_service
 
+# Gmail allows each user 6,000 quota units a minute, and reading a full message
+# costs 60: about 100 messages a minute. Reading faster fails with a 403. After
+# a short burst, read at most 67 a minute, which leaves room for the web app.
+UNPACED_MESSAGES = 20
+SECONDS_PER_MESSAGE = 0.9
 TZ = ZoneInfo("America/Chicago")
 # fetch_emails (used by assessments) covers today plus this many previous days.
 ASSESSMENT_DAYS = 7
@@ -60,6 +66,7 @@ def fetch_emails(gmail_service=None):
     rows = []
     skipped = []
     page_token = None
+    reads, last_read = 0, 0.0
 
     while True:
         # Retry temporary API problems (such as 429/5xx responses).
@@ -80,6 +87,9 @@ def fetch_emails(gmail_service=None):
                 print("Warning: Gmail returned an entry without a message ID; skipped.")
                 continue
 
+            if reads >= UNPACED_MESSAGES:
+                clock.sleep(max(0.0, last_read + SECONDS_PER_MESSAGE - clock.monotonic()))
+            reads, last_read = reads + 1, clock.monotonic()
             try:
                 msg = service.users().messages().get(
                     userId="me", id=message_id, format="raw"

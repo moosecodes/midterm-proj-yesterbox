@@ -4,6 +4,7 @@ Run once: python -m api.worker --once
 Poll:     python -m api.worker --poll --interval 5
 """
 import argparse
+import json
 import threading
 from api.jobs import claim_next, finish_job, renew_lease, retry_job, LEASE_SECONDS
 import logging
@@ -48,6 +49,24 @@ def _transient(exc):
         return False
 
 
+# Google's documented and commonly returned reasons for a 403. Only these
+# fixed words are ever logged; anything else is reported as "other".
+_RATE_LIMITED = frozenset({'rateLimitExceeded', 'userRateLimitExceeded', 'RATE_LIMIT_EXCEEDED'})
+_SCOPE_MISSING = frozenset({'insufficientPermissions', 'ACCESS_TOKEN_SCOPE_INSUFFICIENT'})
+_OTHER_REASONS = ('dailyLimitExceeded', 'domainPolicy', 'accessNotConfigured', 'SERVICE_DISABLED', 'forbidden')
+
+
+def _forbidden_reason(exc):
+    """Why Google returned 403, from a fixed vocabulary."""
+    try:
+        error = json.loads(exc.content)['error']
+        found = {item.get('reason') for key in ('details', 'errors') for item in error.get(key) or []}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return 'other'
+    return next((reason for reason in (*sorted(_RATE_LIMITED), *sorted(_SCOPE_MISSING), *_OTHER_REASONS)
+                 if reason in found), 'other')
+
+
 def _failure_policy(exc):
     """Return a fixed, privacy-safe failure code and whether retry is appropriate."""
     from fastapi import HTTPException
@@ -77,6 +96,13 @@ def _failure_policy(exc):
     if status == 401:
         return 'google_authorization_expired', False
     if status == 403:
+        # Google also uses 403 for rate limits, which pass within a minute.
+        reason = _forbidden_reason(exc)
+        logger.warning("Google returned 403 (reason=%s)", reason)
+        if reason in _RATE_LIMITED:
+            return 'temporary_failure', True
+        if reason in _SCOPE_MISSING:
+            return 'google_permissions_missing', False
         return 'google_access_denied', False
     if _transient(exc):
         return 'temporary_failure', True

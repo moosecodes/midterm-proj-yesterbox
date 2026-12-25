@@ -22,6 +22,13 @@
   pushes them to GitHub Container Registry once a commit on `main` passes, and
   `deploy/deploy-production.sh` pulls the ones for the commit it deploys.
 
+### Fixed
+
+- **Assessing a busy inbox no longer fails with "Google denied access".** Gmail
+  limits how fast messages can be read and reports it as a refusal. Messages are
+  now read at a pace within that limit, and a rate-limited assessment is retried.
+- **A missing Gmail permission has its own message**, which says how to fix it.
+
 ## 2.1.3 — make the sign-in message easy to see
 
 ### Fixed
