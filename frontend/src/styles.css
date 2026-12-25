@@ -2047,6 +2047,18 @@ select:focus-visible {
   margin: 0;
   min-height: 40px;
 }
+.calendar-hold {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.calendar-hold h5 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
 .calendar-hint {
   color: var(--ink-muted);
   margin: 12px 0 0;

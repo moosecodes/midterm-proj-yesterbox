@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Hold a meeting time on your calendar.** A reply that states your availability
+  now has an **Add hold to calendar** button. It adds a tentative event with no
+  guests and updates the reply to say the time is penciled in. This needs a new
+  Google permission: add the `calendar.events.owned` scope to the OAuth consent
+  configuration, then sign in again.
 - **Replies state your availability from Google Calendar.** When an email asks
   for a date or time to meet, the generated reply confirms or declines the times
   offered, or suggests free ones. Calendar data is not sent to OpenAI. If the

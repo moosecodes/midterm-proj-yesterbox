@@ -385,3 +385,52 @@ test('cancelled approval makes no save; confirmed approval saves exactly one uns
   expect(mock.saveRequests).toHaveLength(1)
   expect(mock.unexpected).toEqual([])
 })
+
+test('calendar hold is added only on click and updates the reply', async ({ page }) => {
+  const free = "I'm available on Thursday, January 7 at 3:00 PM CST."
+  const held = "I'm available on Thursday, January 7 at 3:00 PM CST and have penciled that in."
+  const start = '2027-01-07T21:00:00+00:00'
+  const end = '2027-01-07T21:30:00+00:00'
+  const hold = {
+    title: 'Hold: Budget with Alex',
+    minutes: 30,
+    time_zone: 'America/Chicago',
+    options: [{ start, end }],
+    sentence: free,
+    event: null,
+  }
+  await mockBackend(page, {
+    preview: async (id, route) =>
+      respond(route, {
+        message_id: id,
+        to: 'alex@example.test',
+        subject: 'Re: Budget',
+        body: free,
+        saved: false,
+        revision: 1,
+        stale_conversation: false,
+        calendar_status: 'used',
+        hold,
+      }),
+  })
+  let holds = 0
+  await page.route('**/api/v2/calendar/holds', (route) => {
+    holds += 1
+    return respond(route, {
+      message_id: 'mail-a',
+      created: true,
+      previous_sentence: free,
+      hold: { ...hold, sentence: held, event: { title: hold.title, start, end, link: null } },
+    })
+  })
+  await openReview(page)
+  await selectReview(page, 'Approve the website')
+  await page.getByRole('button', { name: 'Generate suggested reply' }).click()
+  const add = page.getByRole('button', { name: 'Add hold to calendar' })
+  await expect(add).toBeVisible()
+  expect(holds).toBe(0)
+  await add.click()
+  await expect(page.getByText('Tentative hold on your calendar')).toBeVisible()
+  await expect(page.locator('#draft-body')).toHaveValue(held)
+  expect(holds).toBe(1)
+})

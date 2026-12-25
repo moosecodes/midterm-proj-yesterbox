@@ -241,3 +241,5 @@ if os.getenv("YESTERBOX_MULTIUSER") == "1":
 
     from api.calendar_availability import router as calendar_router
     app.include_router(calendar_router)
+    from api.calendar_holds import router as calendar_holds_router
+    app.include_router(calendar_holds_router)

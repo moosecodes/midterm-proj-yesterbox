@@ -13,14 +13,17 @@ import {
 import {
   api,
   type Assessment,
+  type CalendarHold as Hold,
   type DraftApproval,
   type GmailDraft,
+  type HoldAdded,
   type Message,
   type MessageDetail,
 } from './api'
 import { assessmentCoverage, getPriorityTotals, reviewQueue } from './review'
 import { createDraftSafety } from './draftSafety'
 import CalendarAvailability from './CalendarAvailability'
+import CalendarHold from './CalendarHold'
 
 const CALENDAR_NOTES = {
   used: 'This reply states your availability from Google Calendar. Check the dates and times before saving; your calendar may have changed since.',
@@ -74,6 +77,7 @@ export default function ReviewQueue({
   const [savingLocal, setSavingLocal] = useState(false)
   const [localError, setLocalError] = useState<string | null>(null)
   const [staleConversation, setStaleConversation] = useState(false)
+  const [hold, setHold] = useState<Hold | null>(null)
   // Tied to its message, so another email's note is never shown.
   const [calendarNote, setCalendarNote] = useState<{ messageId: string; text: string } | null>(null)
   const [approvals, setApprovals] = useState<DraftApproval[]>([])
@@ -132,6 +136,7 @@ export default function ReviewQueue({
     setDraftSubject('')
     setSaved(false)
     setStaleConversation(false)
+    setHold(null)
     setResolveNote(null)
     api
       .message(selectedId)
@@ -158,6 +163,7 @@ export default function ReviewQueue({
         setDraftTo(draft.to)
         setDraftSubject(draft.subject)
         setStaleConversation(draft.stale_conversation)
+        setHold(draft.hold ?? null)
         setRevision(draft.revision)
         setSaved(draft.synced)
         lastStoredTextRef.current = draft.body
@@ -246,6 +252,7 @@ export default function ReviewQueue({
       setDraftTo(draft.to)
       setDraftSubject(draft.subject)
       setStaleConversation(draft.stale_conversation === true)
+      setHold(draft.hold ?? null)
       setRevision(draft.revision)
       setSaved(false)
       if (draft.calendar_status)
@@ -256,6 +263,19 @@ export default function ReviewQueue({
     } finally {
       if (draftSafetyRef.current.finishPreview(messageId, requestId)) setGenerating(false)
     }
+  }
+  function holdAdded(result: HoldAdded) {
+    if (!draftSafetyRef.current.isSelected(result.message_id)) return
+    setHold(result.hold)
+    // Swap the sentence only if it is still as generated; autosave stores it.
+    // Otherwise the panel shows the text to add.
+    // Read the current text: it may have been edited while the hold was added.
+    if (result.previous_sentence === result.hold.sentence) return
+    setReply((current) => {
+      const parts = current.split(result.previous_sentence)
+      return parts.length === 2 ? parts.join(result.hold.sentence) : current
+    })
+    setSaved(false)
   }
   async function saveReply() {
     if (
@@ -650,6 +670,16 @@ export default function ReviewQueue({
                         setSaved(false)
                       }}
                     />
+                    {hold && (
+                      <CalendarHold
+                        key={`hold-${selectedItem.message.message_id}-${hold.sentence}`}
+                        messageId={selectedItem.message.message_id}
+                        hold={hold}
+                        reply={reply}
+                        disabled={saving || generating}
+                        onAdded={holdAdded}
+                      />
+                    )}
                     <p className="review-footnote">
                       {savingLocal
                         ? 'Saving working reply locally…'

@@ -51,10 +51,12 @@ def _database():
     return con
 
 
-def _encode(to, subject, body, stale):
+def _encode(to, subject, body, stale, hold=None):
     payload = json.dumps({
         'to': to, 'subject': subject, 'body': body,
         'stale_conversation': bool(stale),
+        # Suggested or added calendar hold (api.calendar_holds), or None.
+        'hold': hold,
     }, ensure_ascii=False)
     return _cipher().encrypt(payload.encode('utf-8'))
 
@@ -68,6 +70,7 @@ def _decode(encrypted, message_id, revision, synced_revision, updated_at):
         'message_id': message_id, 'to': obj['to'],
         'subject': obj['subject'], 'body': obj['body'],
         'stale_conversation': obj['stale_conversation'],
+        'hold': obj.get('hold'),
         'revision': revision,
         'synced': synced_revision == revision,
         'updated_at': updated_at,
@@ -86,9 +89,9 @@ def load(user_id, message_id):
     return _decode(row[0], message_id, row[1], row[2], row[3]) if row else None
 
 
-def replace_generated(user_id, message_id, to, subject, body, stale=False):
+def replace_generated(user_id, message_id, to, subject, body, stale=False, hold=None):
     """Replace the entire working copy only after AI generation succeeds."""
-    encrypted = _encode(to, subject, body, stale)
+    encrypted = _encode(to, subject, body, stale, hold)
     now = int(time.time())
     with _database() as con:
         con.execute('BEGIN IMMEDIATE')
@@ -117,13 +120,29 @@ def update_body(user_id, message_id, body, expected_revision):
         if row[3] < int(time.time()) - TTL_SECONDS:
             raise RevisionConflict('Working draft expired; generate again')
         obj = _decode(row[0], message_id, row[1], row[2], row[3])
-        encrypted = _encode(obj['to'], obj['subject'], body, obj['stale_conversation'])
+        encrypted = _encode(obj['to'], obj['subject'], body, obj['stale_conversation'], obj['hold'])
         new_revision = expected_revision + 1
         con.execute('''UPDATE local_reply_previews SET encrypted_payload=?, revision=?,
             synced_revision=NULL, updated_at=?
             WHERE user_id=? AND message_id=? AND revision=?''',
             (encrypted, new_revision, int(time.time()), user_id, message_id, expected_revision))
     return new_revision
+
+
+def set_hold(user_id, message_id, hold):
+    """Record a calendar hold. The reply text and its revision do not change."""
+    with _database() as con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute('''SELECT encrypted_payload, revision, synced_revision, updated_at
+            FROM local_reply_previews WHERE user_id=? AND message_id=?''',
+            (user_id, message_id)).fetchone()
+        if row is None:
+            raise LocalDraftError('Working draft no longer exists')
+        obj = _decode(row[0], message_id, *row[1:])
+        con.execute('''UPDATE local_reply_previews SET encrypted_payload=?
+            WHERE user_id=? AND message_id=?''',
+            (_encode(obj['to'], obj['subject'], obj['body'], obj['stale_conversation'], hold),
+             user_id, message_id))
 
 
 def mark_synced(user_id, message_id, revision):

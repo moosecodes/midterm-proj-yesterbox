@@ -12,7 +12,7 @@ from oauthlib.oauth2.rfc6749.parameters import parse_token_response
 from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from api import web_auth
-from api.calendar_scopes import CALENDAR_SCOPES
+from api.calendar_scopes import ALL_CALENDAR_SCOPES as CALENDAR_SCOPES
 
 GMAIL = [
     "https://www.googleapis.com/auth/gmail.readonly",

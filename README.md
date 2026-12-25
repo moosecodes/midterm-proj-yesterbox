@@ -59,7 +59,7 @@ flowchart LR
 
 ## Google Calendar availability
 
-Draft Queue can check all calendars owned by the signed-in Google account and show free windows for a selected meeting duration. This read-only check uses free/busy data, requires additional Google consent, and does not create events. When an email asks when you are free, the generated reply states your availability from the same data, for you to review before saving. See [Calendar setup and limitations](docs/GOOGLE_CALENDAR.md).
+Draft Queue can check all calendars owned by the signed-in Google account and show free windows for a selected meeting duration. This read-only check uses free/busy data, requires additional Google consent, and does not change your calendar. When an email asks when you are free, the generated reply states your availability from the same data, for you to review before saving. An **Add hold to calendar** button can then add a tentative event, with no guests, and update the reply. See [Calendar setup and limitations](docs/GOOGLE_CALENDAR.md).
 
 ## AI and product-safety design
 

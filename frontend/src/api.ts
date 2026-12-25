@@ -67,6 +67,22 @@ export type Job = {
   result?: JobResult | null
 }
 
+export type CalendarHold = {
+  title: string
+  minutes: number
+  time_zone: string
+  options: { start: string; end: string }[]
+  /** The availability text in the reply that belongs to this hold. */
+  sentence: string
+  /** Set once the hold is on the calendar. */
+  event: { title: string; start: string; end: string; link: string | null } | null
+}
+export type HoldAdded = {
+  message_id: string
+  created: boolean
+  hold: CalendarHold
+  previous_sentence: string
+}
 export type DraftPreview = {
   message_id: string
   to: string
@@ -78,6 +94,7 @@ export type DraftPreview = {
   synced?: boolean
   /** How scheduling requests were handled; null when the email has none. */
   calendar_status?: 'used' | 'permission' | 'unavailable' | 'unresolved' | null
+  hold?: CalendarHold | null
 }
 export type DraftApproval = {
   thread_id: string
@@ -213,6 +230,14 @@ export const api = {
     return request<Job>('/api/v2/jobs/assessments', {
       method: 'POST',
       headers: { 'X-CSRF-Token': csrf_token },
+    })
+  },
+  async addCalendarHold(messageId: string, title: string, start: string, minutes: number) {
+    const { csrf_token } = await request<{ csrf_token: string }>('/auth/csrf')
+    return request<HoldAdded>('/api/v2/calendar/holds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
+      body: JSON.stringify({ message_id: messageId, title, start, duration_minutes: minutes }),
     })
   },
   async previewDraft(messageId: string): Promise<DraftPreview> {

@@ -8,13 +8,24 @@ const mocks = vi.hoisted(() => ({
   draftHistory: vi.fn(),
   gmailDrafts: vi.fn(),
   previewDraft: vi.fn(),
+  addCalendarHold: vi.fn(),
   saveDraft: vi.fn(),
   updateDraft: vi.fn(),
   resolveDraft: vi.fn(),
   localDraft: vi.fn(),
   editLocalDraft: vi.fn(),
 }))
-vi.mock('../src/api', () => ({ api: mocks }))
+vi.mock('../src/api', () => ({
+  api: mocks,
+  ApiError: class extends Error {
+    constructor(
+      readonly status: number,
+      message: string,
+    ) {
+      super(message)
+    }
+  },
+}))
 
 import ReviewQueue from '../src/ReviewQueue'
 
@@ -424,5 +435,96 @@ describe('ReviewQueue integration — unlocking a blocked conversation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Regenerate suggested reply' }))
     await screen.findByText(/allow the Calendar permission/)
     expect(screen.queryByText(/states your availability/)).toBeNull()
+  })
+
+  describe('calendar hold', () => {
+    const start = '2027-01-07T21:00:00+00:00'
+    const end = '2027-01-07T21:30:00+00:00'
+    const free = "I'm available on Thursday, January 7 at 3:00 PM CST."
+    const held = "I'm available on Thursday, January 7 at 3:00 PM CST and have penciled that in."
+    const hold = {
+      title: 'Hold: Budget with Alex',
+      minutes: 30,
+      time_zone: 'America/Chicago',
+      options: [{ start, end }],
+      sentence: free,
+      event: null,
+    }
+    const added = {
+      message_id: 'email-a',
+      created: true,
+      previous_sentence: free,
+      hold: {
+        ...hold,
+        sentence: held,
+        event: {
+          title: hold.title,
+          start,
+          end,
+          link: 'https://www.google.com/calendar/event?eid=1',
+        },
+      },
+    }
+    async function openReply(body = `Hi,\n\n${free}`) {
+      mocks.previewDraft.mockResolvedValue({ ...draft('email-a', body), hold })
+      render(
+        <ReviewQueue
+          messages={messages}
+          assessments={assessments}
+          assessmentDate={null}
+          onInbox={vi.fn()}
+        />,
+      )
+      fireEvent.click(await screen.findByText('Approval request A'))
+      fireEvent.click(await screen.findByRole('button', { name: 'Generate suggested reply' }))
+      return await screen.findByRole('button', { name: 'Add hold to calendar' })
+    }
+
+    it('adds nothing until clicked, then updates the reply', async () => {
+      mocks.addCalendarHold.mockResolvedValue(added)
+      const button = await openReply()
+      expect(mocks.addCalendarHold).not.toHaveBeenCalled()
+      fireEvent.click(button)
+      await screen.findByText('Tentative hold on your calendar')
+      expect(mocks.addCalendarHold).toHaveBeenCalledWith(
+        'email-a',
+        hold.title,
+        '2027-01-07T21:00:00.000Z',
+        30,
+      )
+      expect((screen.getByLabelText(/Reply body/) as HTMLTextAreaElement).value).toBe(
+        `Hi,\n\n${held}`,
+      )
+      expect(screen.queryByText(/does not mention this hold/)).toBeNull()
+    })
+
+    it('leaves an edited reply alone and shows the sentence to add', async () => {
+      mocks.addCalendarHold.mockResolvedValue(added)
+      const button = await openReply()
+      const editor = screen.getByLabelText(/Reply body/) as HTMLTextAreaElement
+      fireEvent.change(editor, { target: { value: 'My own words' } })
+      fireEvent.click(button)
+      await screen.findByText(/does not mention this hold/)
+      expect(editor.value).toBe('My own words')
+    })
+
+    it('keeps edits made while the hold is being added', async () => {
+      const pending = deferred<typeof added>()
+      mocks.addCalendarHold.mockReturnValue(pending.promise)
+      fireEvent.click(await openReply())
+      const editor = screen.getByLabelText(/Reply body/) as HTMLTextAreaElement
+      fireEvent.change(editor, { target: { value: `Hello Alex, ${free} Bring notes.` } })
+      pending.resolve(added)
+      await screen.findByText('Tentative hold on your calendar')
+      expect(editor.value).toBe(`Hello Alex, ${held} Bring notes.`)
+    })
+
+    it('keeps the reply unchanged when the hold fails', async () => {
+      mocks.addCalendarHold.mockRejectedValue(new Error('You are no longer free at that time'))
+      fireEvent.click(await openReply())
+      await screen.findByText(/no longer free/)
+      expect((screen.getByLabelText(/Reply body/) as HTMLTextAreaElement).value).toContain(free)
+      expect(screen.queryByText(/penciled/)).toBeNull()
+    })
   })
 })

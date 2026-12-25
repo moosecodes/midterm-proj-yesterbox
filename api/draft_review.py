@@ -165,6 +165,7 @@ def _reply_context(service, message_id):
     body, body_truncated = _body_text_with_status(original.get("payload") or {})
     return {
         "message_id": message_id, "thread_id": thread_id, "to": recipient,
+        "sender_name": parseaddr(_header(original, "From"))[0] or from_address,
         "account": account, "subject": subject, "rfc_id": rfc_id,
         "references": _header(original, "References"), "thread_messages": messages,
         "stale_conversation": False,
@@ -239,6 +240,20 @@ def _throttle_preview(user_id):
         _last_preview[user_id] = now
 
 
+def _hold_title(context):
+    subject = re.sub(r"^(?:\s*re:)+\s*", "", context["subject"], flags=re.IGNORECASE).strip()
+    name = " ".join(context.get("sender_name", context["to"]).split())
+    return f"Hold: {subject[:120] or 'Meeting'} with {name[:60]}"
+
+
+def _stored_hold(user_id, message_id):
+    try:
+        draft = local_drafts.load(user_id, message_id)
+    except Exception:
+        return None  # An unreadable old draft must not block a new one.
+    return draft and draft["hold"]
+
+
 @router.post("/drafts/preview")
 def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depends(current_user)):
     require_csrf(request)
@@ -275,9 +290,11 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
             plan = extract_reply_requests(email_text)
             # Scheduling requests are answered from Google Calendar when possible;
             # otherwise the reply keeps a placeholder for the owner to fill in.
-            availability, calendar_status = availability_answers(
+            availability, calendar_status, hold = availability_answers(
                 user_id, email_text, plan,
                 received=context.get("received"), time_zone=payload.time_zone,
+                message_id=payload.message_id, title=_hold_title(context),
+                previous_hold=_stored_hold(user_id, payload.message_id),
             )
             text = compose_structured_reply(
                 email_text, plan, **({"availability": availability} if availability else {}))
@@ -385,7 +402,7 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
         revision = local_drafts.replace_generated(
             user_id, payload.message_id, context["to"],
             _reply_subject(context["subject"]), text.strip(),
-            context["stale_conversation"],
+            context["stale_conversation"], hold,
         )
     except Exception as exc:
         raise HTTPException(503, "Unable to persist working reply; no Gmail draft created") from exc
@@ -399,6 +416,7 @@ def preview_draft(payload: PreviewRequest, request: Request, user_id: str = Depe
         "revision": revision,
         "stale_conversation": context["stale_conversation"],
         "calendar_status": calendar_status,
+        "hold": hold,
     }
 
 

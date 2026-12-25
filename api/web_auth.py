@@ -20,7 +20,7 @@ from api.account_store import (
 )
 from api import session_store, oauth_state_store
 
-from api.calendar_scopes import CALENDAR_SCOPES
+from api.calendar_scopes import ALL_CALENDAR_SCOPES
 
 LOG = logging.getLogger("yesterbox.web_auth")
 router = APIRouter(prefix="/auth", tags=["web-auth"])
@@ -30,11 +30,11 @@ SCOPES = [
     "https://www.googleapis.com/auth/userinfo.profile",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
-    *CALENDAR_SCOPES,
+    *ALL_CALENDAR_SCOPES,
 ]
 # Google lets a user untick individual permissions. Gmail access is what the
 # application is for, so sign-in is refused without it. Calendar is optional:
-# without it, only the availability check is unavailable.
+# without it, only availability and calendar holds are unavailable.
 REQUIRED_SCOPES = frozenset({
     "openid",
     "https://www.googleapis.com/auth/gmail.readonly",
@@ -134,7 +134,7 @@ def _scopes_for_callback(authorization_response):
             "Sign in again and leave all Gmail permissions ticked.",
             "gmail_permissions",
         )
-    return [scope for scope in SCOPES if scope not in CALENDAR_SCOPES or scope in granted]
+    return [scope for scope in SCOPES if scope not in ALL_CALENDAR_SCOPES or scope in granted]
 
 
 def _verified_claims(token, client_id, nonce):

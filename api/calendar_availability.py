@@ -1,4 +1,7 @@
-"""Read-only, account-scoped availability. Never reads event bodies or writes events."""
+"""Read-only, account-scoped availability. Never reads event bodies or writes events.
+
+Tentative holds are added by api.calendar_holds.
+"""
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -30,7 +33,7 @@ class AvailabilityRequest(BaseModel):
         return self
 
 
-def calendar_service(user_id):
+def calendar_service(user_id, scopes=CALENDAR_SCOPES):
     try:
         payload = load_credentials(user_id)
         if not payload:
@@ -39,8 +42,10 @@ def calendar_service(user_id):
         from googleapiclient.discovery import build
         info = json.loads(payload)
         # Older tokens must never silently appear to have calendar access.
-        if not set(CALENDAR_SCOPES).issubset(set(info.get("scopes") or [])):
-            raise HTTPException(403, "Sign in with Google again and allow Calendar availability access")
+        if not set(scopes).issubset(set(info.get("scopes") or [])):
+            raise HTTPException(
+                403, "Sign in with Google again and allow Calendar "
+                + ("availability" if scopes == CALENDAR_SCOPES else "event") + " access")
         credentials = Credentials.from_authorized_user_info(info)
         return build("calendar", "v3", credentials=credentials, cache_discovery=False)
     except HTTPException:

@@ -71,7 +71,7 @@ def entry(*windows, request_id="R1", **extra):
 def answer(model, *entries, request_plan=MEETING, **kwargs):
     model.replies.append({"requests": list(entries)})
     return ra.availability_answers("user1", "email text", request_plan, received=NOW,
-                                   **{"time_zone": "America/Chicago", "now": NOW, **kwargs})
+                                   **{"time_zone": "America/Chicago", "now": NOW, **kwargs})[:2]
 
 
 def exact(day, clock, end=None):
@@ -128,7 +128,7 @@ def test_week_offers_weekday_working_hours_for_at_most_three_days(calendar, mode
 
 
 def test_a_named_weekend_day_is_respected(calendar, model):
-    assert "Saturday, January 9 from 9:00 AM to 12:00 PM" in answer(
+    assert "I'm available on Saturday, January 9 at 9:00 AM CST." in answer(
         model, entry(period(9, 9, "09:00", "12:00")))[0]["R1"]
 
 
@@ -145,7 +145,7 @@ def test_full_calendar_never_claims_free_time(calendar, model):
 
 def test_today_starts_from_the_next_half_hour(calendar, model):
     text = answer(model, entry(period(4, 4)), now=NOW + timedelta(hours=4, minutes=10))[0]["R1"]
-    assert "Monday, January 4 from 12:30 PM to 5:00 PM CST" in text
+    assert "Monday, January 4 at 12:30 PM CST" in text
 
 
 def test_senders_time_zone_is_used_when_stated(calendar, model):
@@ -194,7 +194,7 @@ def test_no_extra_ai_or_calendar_call_without_a_scheduling_request(calendar, mod
     rate = plan(("What is your hourly rate?", "question"))
     for request_plan, zone in ((rate, "America/Chicago"), (ReplyPlan(requests=[]), "America/Chicago"), (MEETING, None)):
         assert ra.availability_answers(
-            "user1", "email", request_plan, received=NOW, time_zone=zone, now=NOW) == ({}, None)
+            "user1", "email", request_plan, received=NOW, time_zone=zone, now=NOW) == ({}, None, None)
     assert model.messages == [] and calendar.queries == []
 
 
@@ -234,7 +234,7 @@ def test_a_stated_time_zone_the_model_missed_states_nothing(calendar, model, tex
     def ask(**extra):
         model.replies.append({"requests": [entry(exact(7, "16:00"), **extra)]})
         return ra.availability_answers("user1", f"Can you talk {text}", MEETING, received=NOW,
-                                       time_zone="America/Chicago", now=NOW)
+                                       time_zone="America/Chicago", now=NOW)[:2]
     assert ask() == ({}, "unresolved") and calendar.queries == []
     assert ask(time_zone="America/New_York")[1] == "used"
 

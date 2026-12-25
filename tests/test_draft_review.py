@@ -643,7 +643,7 @@ def test_preview_passes_calendar_answers_to_the_composer(monkeypatch, answers, s
 
     def lookup(user_id, email_text, plan, **kwargs):
         seen.update(kwargs, user_id=user_id)
-        return answers, status
+        return answers, status, None
 
     monkeypatch.setattr(reply_availability, "availability_answers", lookup)
     monkeypatch.setattr(reply_composer, "compose_structured_reply",

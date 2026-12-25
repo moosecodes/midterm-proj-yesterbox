@@ -27,6 +27,7 @@ MAX_RANGE_DAYS = 14
 HORIZON = timedelta(days=366)
 # Free windows offered in one reply.
 MAX_DAYS, MAX_PER_DAY = 3, 2
+ANOTHER_TIME = "Let me know if another time suits you better."
 
 # Cheap gate so that emails without a hint of scheduling cost no extra AI call.
 _HINT = re.compile(
@@ -204,16 +205,24 @@ def _at(start, zone):
     return f"{_day(local)} at {_clock(local)} {_zone_name(local)}"
 
 
-def _offers(periods, zone):
-    """'Monday, January 4 from 9:00 AM to 11:00 AM CST', for the first few days."""
+def _offered(periods, zone):
+    """The periods a reply mentions: the first few days, a few on each."""
     days = {}
     for start, end in sorted(set(periods)):
+        days.setdefault(start.astimezone(zone).date(), []).append((start, end))
+    return [period for day in list(days.values())[:MAX_DAYS] for period in day[:MAX_PER_DAY]]
+
+
+def _offers(periods, zone):
+    """'Monday, January 4 from 9:00 AM to 11:00 AM CST', for the offered periods."""
+    days = {}
+    for start, end in _offered(periods, zone):
         local = start.astimezone(zone)
         slots = days.setdefault(local.date(), (local, []))[1]
         slots.append(f"{_clock(local)} to {_clock(end.astimezone(zone))}")
     return _join([
-        f"{_day(first)} from {' or '.join(slots[:MAX_PER_DAY])} {_zone_name(first)}"
-        for first, slots in list(days.values())[:MAX_DAYS]], "and")
+        f"{_day(first)} from {' or '.join(slots)} {_zone_name(first)}"
+        for first, slots in days.values()], "and")
 
 
 def _workdays_free(calendar, first, length, owner_zone, count=5):
@@ -228,7 +237,11 @@ def _workdays_free(calendar, first, length, owner_zone, count=5):
 
 
 def describe_availability(item, calendar, owner_zone):
-    """Prose for one scheduling request, or None if every date has passed."""
+    """(prose, options, prefix) for one request, or None if every date has passed.
+
+    options are (start, end) times a hold could be placed at. prefix is the part
+    of the prose that stays true once a hold is added.
+    """
     now = calendar.now
     zone = ZoneInfo(item.time_zone) if item.time_zone else owner_zone
     length = timedelta(minutes=item.duration_minutes or DEFAULT_MINUTES)
@@ -238,11 +251,13 @@ def describe_availability(item, calendar, owner_zone):
     if not item.windows:
         periods = _workdays_free(calendar, tomorrow, length, owner_zone)
         if not periods:
-            return "I don't have any openings during working hours over the next five business days."
-        return f"I'm available {_offers(periods, zone)}. Please let me know what works best for you."
+            return ("I don't have any openings during working hours over the next five business days.",
+                    [], "")
+        return (f"I'm available {_offers(periods, zone)}. Please let me know what works best for you.",
+                _offered(periods, zone), "")
 
     accepted, declined, periods = [], [], []
-    searched = False
+    searched = 0
     last_day = tomorrow
     for window in item.windows:
         if window.exact and window.time_from:
@@ -253,7 +268,7 @@ def describe_availability(item, calendar, owner_zone):
             if start <= now or start > now + HORIZON:
                 continue
             last_day = max(last_day, window.date_from)
-            (accepted if calendar.free(start, end, end - start) else declined).append(start)
+            (accepted if calendar.free(start, end, end - start) else declined).append((start, end))
             continue
 
         first = max(window.date_from, today)
@@ -269,7 +284,7 @@ def describe_availability(item, calendar, owner_zone):
         spans = [(start, end) for start, end in spans if end > now]
         if not spans:
             continue
-        searched = True
+        searched += len(spans)
         last_day = max(last_day, last)
         for start, end in spans:
             periods += calendar.free(start, end, length)
@@ -277,13 +292,18 @@ def describe_availability(item, calendar, owner_zone):
     if not (accepted or declined or searched):
         return None
 
-    sentences = []
+    sentences, prefix = [], ""
     if accepted:
-        times = [_at(start, zone) for start in sorted(set(accepted))]
+        times = [_at(start, zone) for start, _ in sorted(set(accepted))]
         sentences.append(f"I'm available on {_join(times, 'and')}.")
     if declined:
-        times = [_at(start, zone) for start in sorted(set(declined))]
-        sentences.append(f"I'm not available on {_join(times, 'or')}.")
+        times = [_at(start, zone) for start, _ in sorted(set(declined))]
+        prefix = f"I'm not available on {_join(times, 'or')}."
+        sentences.append(prefix)
+    if periods and searched == 1 and not accepted and not declined:
+        # The sender named one period on one day: suggest a time within it.
+        start = min(periods)[0]
+        return (f"I'm available on {_at(start, zone)}. {ANOTHER_TIME}", [(start, start + length)], "")
     if periods:
         sentences.append(f"I'm {'also ' if accepted else ''}available {_offers(periods, zone)}.")
     elif searched and not accepted:
@@ -291,7 +311,7 @@ def describe_availability(item, calendar, owner_zone):
     if not accepted and not periods:
         # Nothing the sender suggested works, so offer something that does:
         # the rest of a declined day first, then the following weekdays.
-        for start in sorted(set(declined)):
+        for start, _ in sorted(set(declined)):
             day = start.astimezone(owner_zone).date()
             periods += calendar.free(*_span(day, *WORKDAY, owner_zone), length)
         periods = periods or _workdays_free(
@@ -300,16 +320,28 @@ def describe_availability(item, calendar, owner_zone):
             sentences.append(f"I could instead do {_offers(periods, zone)}.")
     if periods:
         sentences.append("Please let me know what works best for you.")
-    return " ".join(sentences)
+    return " ".join(sentences), sorted(set(accepted)) + _offered(periods, zone), prefix
 
 
-def availability_answers(user_id, email_text, plan: ReplyPlan, *, received, time_zone, now=None):
-    """Return ({request ID: prose}, status) for the plan's scheduling requests.
+def held_sentence(start, time_zone, prefix=""):
+    """What the reply says once a hold is on the calendar."""
+    text = f"I'm available on {_at(start, ZoneInfo(time_zone))} and have penciled that in. {ANOTHER_TIME}"
+    return f"{prefix} {text}".strip()
+
+
+def availability_answers(user_id, email_text, plan: ReplyPlan, *, received, time_zone, now=None,
+                         message_id=None, title="Meeting", previous_hold=None):
+    """Return ({request ID: prose}, status, hold) for the plan's scheduling requests.
 
     status is None when no request is about the owner's availability. Otherwise
     it is "used", or says why a placeholder was left for the owner to fill in:
     "permission", "unavailable" or "unresolved". Only AI budget errors are
     raised; any other problem leaves the reply as it would have been.
+
+    hold suggests a calendar hold for the first request that has a possible time
+    (see api.calendar_holds). previous_hold is the one stored with this message:
+    if its event is on the calendar, the reply refers to it instead of treating
+    the owner as busy then, and it is never forgotten.
     """
     from api.quota import BudgetConfigurationError, BudgetExceeded
 
@@ -318,8 +350,9 @@ def availability_answers(user_id, email_text, plan: ReplyPlan, *, received, time
         if request.status == "needs_owner_input"
         and (request.kind == "scheduling" or _HINT.search(request.request))
     }
+    kept = previous_hold if previous_hold and previous_hold.get("event") else None
     if not candidates or not time_zone:
-        return {}, None
+        return {}, None, kept
 
     now = now or datetime.now(timezone.utc)
     # Offer times from the next half hour on.
@@ -330,21 +363,40 @@ def availability_answers(user_id, email_text, plan: ReplyPlan, *, received, time
     try:
         found = read_scheduling_requests(email_text, candidates, received or now, zone)
         if not found:
-            return {}, None
+            return {}, None, kept
         if _STATED_ZONE.search(email_text) and not all(item.time_zone for item in found.values()):
             # Answering in the wrong time zone would be a false statement.
             LOG.warning("stated_time_zone_not_read")
-            return {}, "unresolved"
+            return {}, "unresolved", kept
+        hold = None
+        if kept:
+            from api.calendar_holds import refresh
+            hold = kept = refresh(user_id, message_id, kept)
         calendar = _Calendar(user_id, now)
-        answers = {key: describe_availability(item, calendar, zone) for key, item in found.items()}
+        answers = {}
+        for key, item in found.items():
+            if hold and not answers:
+                answers[key] = hold["sentence"]
+                continue
+            described = describe_availability(item, calendar, zone)
+            if described is None:
+                continue
+            answers[key], options, prefix = described
+            if options and hold is None:
+                hold = {
+                    "title": title, "minutes": item.duration_minutes or DEFAULT_MINUTES,
+                    "time_zone": item.time_zone or time_zone,
+                    "options": [{"start": start.isoformat(), "end": end.isoformat()}
+                                for start, end in options],
+                    "sentence": answers[key], "prefix": prefix, "event": None,
+                }
     except (BudgetExceeded, BudgetConfigurationError):
         raise
     except HTTPException as exc:
         LOG.warning("calendar_lookup_failed status=%d", exc.status_code)
-        return {}, "permission" if exc.status_code == 403 else "unavailable"
+        return {}, "permission" if exc.status_code == 403 else "unavailable", kept
     except Exception as exc:
         # Never log the message: it can contain email or calendar content.
         LOG.warning("availability_failed error_type=%s", type(exc).__name__)
-        return {}, "unavailable"
-    answers = {key: text for key, text in answers.items() if text}
-    return answers, "used" if len(answers) == len(found) else "unresolved"
+        return {}, "unavailable", kept
+    return answers, "used" if len(answers) == len(found) else "unresolved", hold
